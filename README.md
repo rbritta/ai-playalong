@@ -7,7 +7,7 @@
 
 **Alpha:** tested on synthesized songs and one real recording so far; the API may change.
 
-Play guitar along with a recorded song. ai-playalong splits the song into stems with Demucs, so a player can mute the guitar and play that part. It puts the chords of a chord chart on the song's timeline, and it flags the stretches where the chart and the audio disagree, for a person to settle by ear.
+A Python library and CLI for guitar play-along apps. It splits a recorded song into stems with Demucs, so a player can mute the guitar and play that part. It puts the chords of a chord chart on the song's timeline, and it flags the stretches where the chart and the audio disagree, for a person to settle by ear. The result is a timed chord map (text or JSON) for a player to scroll; there is no player here.
 
 The only trained model is Demucs, for the separation. The beats, the chords and the alignment are signal processing (librosa, numpy) with hand-set weights.
 
@@ -30,8 +30,8 @@ key A, 100.2 BPM, tuning +1 cents, chart moved +2 semitones
 
 The demo's chart has an Em shape there (F#m with the capo on the 2nd fret) where the song plays G. The aligner keeps the chart's chord on that bar and reports what the audio sounds like.
 
-- **Separation.** Demucs `htdemucs_6s`, the model with a guitar stem: drums, bass, vocals, guitar, piano and other, each with its loudness, so a player can hide the instruments the song does not have.
-- **Charts as people write them.** Chord lines above the lyrics; sections in brackets, as labels in any language, or in ChordPro; `(2x)` on a line or on a section; bar lines, beat slashes and `%`; `Key`, `Capo` and `Tuning` lines; tablature skipped; and the chord spellings of Latin American and European charts (`7M`, `7+`, the degree sign, `(9)`, `H`).
+- **Separation.** Demucs `htdemucs_6s`, the model with a guitar stem: drums, bass, vocals, guitar, piano and other, each with its loudness, so a player can hide the instruments the song does not have (an empty stem measures about -50 dB).
+- **Charts as people write them.** Chord lines above the lyrics; sections in brackets, as labels in any language, or in ChordPro; `(2x)` on a line or on a section; bar lines, repeat bars, beat slashes and `%`; minor chords in lower case (`am`) beside chords written properly; `Key`, `Capo` and `Tuning` lines; tablature skipped; and the chord spellings of Latin American and European charts (`7M`, `7+`, the degree sign, `(9)`, `H`).
 - **Alignment.** The audio decides when each chart chord starts. Charts leave repeats out, so at the end of a section the aligner may go back to the start of any section. The demo's chart writes the verse once, and the song plays it again after the chorus.
 - **Doubts.** A stretch where another chord fits the audio clearly better than the chart's is flagged with what the audio sounds like. A variant of the chart's chord (Esus2 or E/G# for E) is not a doubt. Without a chart, the chords are detected, and the unclear ones are flagged.
 - **Capo and tuning.** Chord names in the result are the ones that sound; the chart's shapes stay beside them. The chart's capo line and its tuning line (`Eb Ab Db Gb Bb Eb`, `half step down`) both move the shapes. The chart is also tried in the other eleven keys, so a capo the chart forgot to mention shows up as a note.
@@ -77,15 +77,17 @@ for stretch in result["doubts"]:
 
 | Field | What it is |
 |---|---|
-| `chords` | the timeline: `start`, `end` (seconds), `chord` (as it sounds), `chart_chord` (as written), `section`, `position` (index into `chart.sequence`), `line` (the chart line, from 1), `heard` (the chord that fits the audio best), `confidence`, `beats`. `N` is silence, with no chart fields. |
-| `doubts` | stretches to listen to, each with `start`, `end` and `items`: `index` into `chords`, `start`, `end`, `expected`, `heard`, `margin` (how much better `heard` fits), `reason` |
+| `chords` | the timeline: `start`, `end` (seconds), `chord` (as it sounds), `chart_chord` (as written), `section`, `position` (index into `chart.sequence`), `line` (the chart line, from 1), `heard` (the chord that fits the audio best), `confidence`, `beats`. `N` is silence, with the chart fields, `heard` and `confidence` set to `null`. |
+| `doubts` | stretches to listen to, each with `start`, `end` and `items`: `index` into `chords`, `start`, `end`, `expected` (the chart's chord as it sounds), `heard`, `margin` (how much better `heard` fits), `reason` (a sentence in English) |
 | `key` | `name`, `correlation`, `margin` over the runner-up, and `ambiguous` when that margin is under 0.05 (often the relative key) |
-| `bpm`, `beats` | the tempo (from the steady stretches; halved above 150) and the beat times, from 0 to the end of the song, gaps filled |
+| `bpm`, `beats` | the tempo, from the steady stretches, and the beat times, from 0 to the end of the song, gaps filled. Above 150 the tracker usually counts the off-beats too, so `bpm` is halved while `beats` keeps every beat found, two per `bpm` beat |
 | `tuning_cents` | how far the guitar is from A = 440 Hz |
 | `capo`, `tuning_offset` | the capo used (the chart's, or the one passed) and the semitones the chart's tuning line moves it (`-1` for Eb tuning; `None` for a tuning it cannot read, which then counts as standard) |
 | `shift` | semitones the chart was moved to sound: `capo` plus `tuning_offset` plus `transpose_by` |
-| `shift_check`, `advice` | the shift that fits the audio best, and a note when it beats the one used |
+| `shift_check`, `advice` | the shift that fits the audio best (`best`, its `fit`, and `fit_as_placed` for the shift used), and `advice`, a list with a sentence when that shift beats the one used by 0.05 |
 | `with_chart`, `coverage`, `duration` | whether a chart was used, the share of the song with a chord, the length |
+
+`section` is the chart's name for the block. A name that comes back is numbered (`Verse 2`), and chords before any name are `Part 1`.
 
 `confidence` means two things. With a chart, it is the chart chord's fit over the best fit any chord has on the same stretch (1 when the chart's chord is the best). Without a chart, it is how clearly the detected chord beats the best chord that is not a variant of it.
 
@@ -110,11 +112,11 @@ Aligning a chord sequence from the web to audio, with jumps for the repeats it l
 - **Major against minor is close.** On a clean synthesized song, Em where the chart says E fits 0.13 better, near the 0.1 margin; on a recording, a third buried in distortion can go either way.
 - **A wrong chord at a section's edge** can be taken for a jump to another section that starts with the chord heard. There is no doubt then, and the section name gives it away.
 - **A chord the chart lacks** gets the chart's closest chord and a doubt, as in the demo, rather than the chord the chart should have had there. When it lasts less than four beats inside a longer stretch, it may go unflagged.
-- **Equal neighbours.** When a section ends on the chord the next one starts with, the edge between them is arbitrary (0:18.0 in the demo, where the song changes section at 0:19.2).
+- **Edges the audio cannot decide.** When a section ends on the chord the next one starts with, the edge between them is arbitrary (0:18.0 in the demo, where the song changes section at 0:19.2). When neither the chart's chord nor the next one fits a bar, the edge can land a half beat off (0:28.5 in the demo, where the G bar ends at 0:28.8).
 - **Detection without a chart** names major, minor, 7, m7, maj7 and the triads' inversions; a sus or add9 chord comes out as the nearest of those.
-- **Tempo.** Above 150 BPM the beat tracker usually counts the off-beats too, so the half is reported. The beat grid assumes a steady tempo where it fills gaps.
+- **Tempo.** Above 150 BPM the beat tracker usually counts the off-beats too, so the half is reported; a song really played above 150 comes out at half speed. The beat grid assumes a steady tempo where it fills gaps.
 - **The key** can come out as the relative one (C for A minor); `ambiguous` says when.
-- **Chart languages.** Section labels are read in any language, but the `Key`, `Capo` and `Tuning` lines only in English, and chords only as letters (no Do-Re-Mi).
+- **Chart languages.** Section labels are read in any language, but the `Key`, `Capo` and `Tuning` lines only in English, and chords only as letters (no Do-Re-Mi). A `(2x)` at the end of a lyric line is not read.
 - **MP3 stems.** Demucs writes MP3 stems, which start about 25 ms late (the encoder's delay). The chord times are not corrected for it.
 - **Bring your own audio.** It does not download from streaming sites.
 

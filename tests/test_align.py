@@ -25,9 +25,9 @@ def test_every_chord_lands_where_the_song_plays_it(demo, aligned):
         # a chord's edges fall within a beat of the truth, except between two equal chords, where any edge fits
         neighbours = [y["chord"] for y in demo["truth"] if abs(y["end"] - x["start"]) < 0.01 or abs(y["start"] - x["end"]) < 0.01]
         if x["chord"] not in neighbours:
-            assert abs(g["start"] - x["start"]) < 0.7, (x, g)
+            assert abs(g["start"] - x["start"]) < 0.35, (x, g)
             # the last chord rings on after the song's last beat
-            assert abs(g["end"] - x["end"]) < 0.7 or x is demo["truth"][-1], (x, g)
+            assert abs(g["end"] - x["end"]) < 0.35 or x is demo["truth"][-1], (x, g)
 
 
 def test_the_chart_chord_and_its_shape_are_both_kept(aligned):
@@ -42,7 +42,8 @@ def test_the_chord_the_chart_lacks_is_the_one_doubt(demo, aligned):
     items = [d for s in aligned["doubts"] for d in s["items"]]
     assert len(items) == 1
     (d,) = items
-    assert abs(d["start"] - miss["start"]) < 0.7 and abs(d["end"] - miss["end"]) < 0.7
+    # neither the chart's F#m nor the next chord fits the G bar, so its end may come a half beat early
+    assert abs(d["start"] - miss["start"]) < 0.35 and abs(d["end"] - miss["end"]) < 0.35
     assert d["heard"] == "G"
     # the chorus's 4th chord on the chart (Em, F#m with the capo), not a chord from another section
     assert d["reason"] == "the chart says F#m (the Em shape), the audio sounds like G"
@@ -81,9 +82,9 @@ def test_capo_and_transpose_override_the_chart(demo, tmp_path):
     r = align(demo["stems"], chart, capo=0)
     assert r["shift"] == 0
     assert chord_at(r, 1.0)["chord"] == "A"
-    # a guitar tuned a half step down plays the shapes a half step lower
-    r = align(demo["stems"], "[Verse]\nG# D# Fm C#\n", transpose_by=1)
-    assert r["shift"] == 1 and chord_at(r, 1.0)["chart_chord"] == "G#"
+    # a guitar tuned a half step down plays the shapes a half step lower: Bb shapes sound A
+    r = align(demo["stems"], "[Verse]\nBb F Gm Eb\n", transpose_by=-1)
+    assert r["shift"] == -1 and chord_at(r, 1.0)["chord"] == "A" and chord_at(r, 1.0)["chart_chord"] == "Bb"
 
 
 def test_silence_is_no_chord(tmp_path):

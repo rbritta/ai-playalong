@@ -85,7 +85,8 @@ def published_files() -> list[str]:
 def main(argv: list[str]) -> int:
     privates = private_words()
     problems = []
-    for f in published_files():
+    files = published_files()
+    for f in files:
         problems += scan_text(f"(path) {f}", f, privates)
         if BINARY.search(f):
             continue
@@ -103,7 +104,7 @@ def main(argv: list[str]) -> int:
         print(p)
     if not problems and "--quiet" not in argv:
         print(
-            f"publication guard: {len(published_files())} files and the commit messages are clean"
+            f"publication guard: {len(files)} files and the commit messages are clean"
             + ("" if privates else " (no private word list here)")
         )
     return 1 if problems else 0

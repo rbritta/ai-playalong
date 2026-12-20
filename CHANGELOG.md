@@ -5,6 +5,6 @@
 The first release: what a guitar practice app needed to play a song with the guitar muted and the chords scrolling.
 
 - **`separate`**: Demucs `htdemucs_6s` stems with their loudness (the `separate` extra; ffmpeg on the PATH), with a timeout and Demucs's progress bar on a terminal.
-- **`read_chart`**, **`read_chart_file`**: chord charts in plain text or ChordPro, in UTF-8, UTF-16 or Windows-1252: sections in brackets or as labels in any language, repeats on a line, on a section or in repeat bars, bar lines and `%`, key, capo and tuning lines, tablature and remarks skipped, and the line each chord came from.
+- **`read_chart`**, **`read_chart_file`**: chord charts in plain text or ChordPro, in UTF-8, UTF-16 or Windows-1252: sections in brackets or as labels in any language, repeats on a line, on a section or in repeat bars, bar lines and `%`, key, capo and tuning lines, minor chords in lower case beside proper ones, tablature and remarks skipped, and the line each chord came from.
 - **`align`**: the chart's chords on the song's timeline on a half-beat grid, moved by the chart's capo and tuning lines, with the doubts where chart and audio disagree (a chord the chart leaves out included), and a note when the chart fits better in another key (a capo left out); without a chart, the chords detected, inversions included.
 - **`ai-playalong demo`**: a synthesized song with stems and a chart, to try it without a recording.

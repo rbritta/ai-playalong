@@ -1,4 +1,4 @@
-"""Demucs never runs here: the subprocess is replaced by one that writes what Demucs would."""
+"""Demucs never runs here: the subprocess is replaced by one that writes what Demucs would (conftest.py)."""
 
 import subprocess
 import sys
@@ -17,27 +17,6 @@ def song(tmp_path):
     f = tmp_path / "My Song.wav"
     sf.write(f, np.zeros(1000), 22050)
     return f
-
-
-@pytest.fixture
-def fake_demucs(monkeypatch):
-    calls = []
-
-    def run(cmd, timeout=None, progress=False, cwd=None, stems=("drums", "bass", "vocals", "guitar", "piano", "other"), code=0):
-        calls.append(cmd)
-        out = Path(cmd[cmd.index("-o") + 1]) / MODEL / Path(cmd[-1]).stem
-        out.mkdir(parents=True)
-        ext = ".mp3" if "--mp3" in cmd else ".wav"
-        for i, s in enumerate(stems):
-            loud = 0.0 if s == "piano" else 0.1 * (i + 1)
-            # the extension is what the code looks for; the bytes are WAV either way, which librosa reads
-            sf.write(out / f"{s}{ext}", np.full(2205, loud), 22050, format="WAV")
-        return subprocess.CompletedProcess(cmd, code, "", "")
-
-    monkeypatch.setattr(separation, "_demucs_installed", lambda: True)
-    monkeypatch.setattr(separation, "_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr(separation, "_run", run)
-    return calls
 
 
 def test_stems_are_moved_out_with_their_loudness(song, tmp_path, fake_demucs):
@@ -87,13 +66,17 @@ def test_without_ffmpeg_it_says_so_before_starting(song, tmp_path, fake_demucs, 
     assert fake_demucs == []
 
 
-def test_a_timeout_stops_it(song, tmp_path, fake_demucs, monkeypatch):
-    def slow(cmd, timeout, progress, cwd=None):
-        raise subprocess.TimeoutExpired(cmd, timeout)
-
-    monkeypatch.setattr(separation, "_run", slow)
-    with pytest.raises(SeparationError, match="did not finish in 5 s"):
-        separate(song, tmp_path / "out", timeout=5)
+def test_a_timeout_stops_it_and_leaves_nothing_behind(song, tmp_path, fake_demucs, monkeypatch):
+    # the real runner, on a process that would take 30 s in place of Demucs
+    real_run = separation._run.__wrapped__
+    folders = []
+    mkdtemp = separation.tempfile.mkdtemp
+    monkeypatch.setattr(separation.tempfile, "mkdtemp", lambda **k: folders.append(mkdtemp(**k)) or folders[-1])
+    sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+    monkeypatch.setattr(separation, "_run", lambda cmd, timeout, progress, cwd=None: real_run(sleeper, timeout, progress, cwd))
+    with pytest.raises(SeparationError, match="did not finish in 1 s"):
+        separate(song, tmp_path / "out", timeout=1)
+    assert folders and not Path(folders[0]).exists()
 
 
 def test_a_file_named_like_an_option_is_passed_as_a_path(tmp_path, fake_demucs, monkeypatch):

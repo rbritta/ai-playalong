@@ -19,6 +19,8 @@ from .chords import BASS, ROOT, spell, transpose, uses_flats
 
 _CHORD = re.compile(rf"^{ROOT}(?:m(?!a)|maj|min|dim|aug|sus|add|M|\u00ba|\u00b0|\u00f8|\u0394|\+|-|\d|\(|\)|b|#|/(?:{BASS})?)*$")
 _NO_CHORD = re.compile(r"^n\.?c\.?$", re.I)
+# a minor chord written in lower case ("am", "f#m7"), read only beside at least two chords written properly
+_LOWER_MINOR = re.compile(r"^([a-g])([#b]?m7?)$")
 _BEAT_MARK = re.compile(r"^[/.%:|\-]+$")
 # repeat bars: |: G D :| plays twice, :|x3 or :| (3x) three times
 _REPEAT_BARS = re.compile(r"^\s*\|{1,2}:(.*):\|{1,2}\s*(?:x\s*(\d+)|\(?\s*(\d+)\s*x\s*\)?)?\s*$", re.I)
@@ -88,6 +90,8 @@ def chord_line(line: str) -> list[str] | None:
     tokens = [t for t in tokens if t]
     if not tokens or (tokens[0].endswith(":") and not is_chord(tokens[0][:-1])):
         return None  # "Tuning: E A D G B E" is a label and its value, not chords
+    if sum(is_chord(t) for t in tokens) < 2:
+        tokens = [t if not _LOWER_MINOR.match(t) else "\0" for t in tokens]  # "em" and "am" are words, too
     chords: list[str] = []
     counted = others = 0
     for t in tokens:
@@ -103,6 +107,8 @@ def chord_line(line: str) -> list[str] | None:
             continue
         if is_chord(t):
             chords.append(_normalize(t))
+        elif m := _LOWER_MINOR.match(t):
+            chords.append(m.group(1).upper() + m.group(2))
         else:
             others += 1
     return chords if chords and (counted - others) / counted >= 0.75 else None

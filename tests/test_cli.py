@@ -131,3 +131,14 @@ def test_one_semitone_is_singular(demo, capsys):
     out = capsys.readouterr().out
     assert "chart moved +1 semitone\n" in out
     assert "better +1 semitone from" in out
+
+
+def test_separate_lists_the_stems(tmp_path, capsys, fake_demucs):
+    import numpy as np
+    import soundfile as sf
+
+    sf.write(tmp_path / "a.wav", np.zeros(1000), 22050)
+    assert main(["separate", str(tmp_path / "a.wav"), str(tmp_path / "out"), "--wav"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in out] == ["drums", "bass", "vocals", "guitar", "piano", "other"]
+    assert "-20.0 dB" in out[0] and out[0].endswith("drums.wav")
