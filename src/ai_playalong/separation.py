@@ -34,10 +34,11 @@ def _ffmpeg() -> str | None:
     return shutil.which("ffmpeg")
 
 
-def _run(cmd: list[str], timeout: float | None, progress: bool) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], timeout: float | None, progress: bool, cwd: Path | None = None) -> subprocess.CompletedProcess:
     # with progress, Demucs draws its bar on our stderr and an error is only its exit code
     return subprocess.run(
         cmd,
+        cwd=cwd,
         stdout=subprocess.DEVNULL,
         stderr=None if progress else subprocess.PIPE,
         text=True,
@@ -52,7 +53,8 @@ def separate(
 ) -> dict:
     """Write one file per stem into out_dir and return {stem: {"path": ..., "db": mean loudness}}.
 
-    A stem near -60 dB or below is silence: the song has no such instrument, and a player may hide it.
+    A stem near -50 dB or below is silence with a little bleed: the song has no such instrument, and a player may
+    hide it.
     mp3=False writes WAV (decoded from Demucs's MP3, so no extra audio backend is needed). `timeout` stops Demucs
     after that many seconds; `progress` lets it draw its progress bar on stderr."""
     if not _demucs_installed():
@@ -65,10 +67,11 @@ def separate(
     out.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="ai-playalong-"))
     try:
-        # the absolute path never starts with "-", so a file named like an option stays a file
-        cmd = [sys.executable, "-X", "utf8", "-m", "demucs", "-n", MODEL, "--mp3", "--mp3-bitrate", "192", "-o", str(tmp), str(audio)]
+        # the absolute path never starts with "-", so a file named like an option stays a file; -P and the temp
+        # folder as the working directory keep a demucs.py (or torch.py) lying in the user's folder from running
+        cmd = [sys.executable, "-P", "-X", "utf8", "-m", "demucs", "-n", MODEL, "--mp3", "--mp3-bitrate", "192", "-o", str(tmp), str(audio)]
         try:
-            r = _run(cmd, timeout, progress)
+            r = _run(cmd, timeout, progress, cwd=tmp)
         except subprocess.TimeoutExpired:
             raise SeparationError(f"demucs did not finish in {timeout:g} s") from None
         if r.returncode != 0:

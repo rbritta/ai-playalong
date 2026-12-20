@@ -54,7 +54,6 @@ def test_the_chord_the_chart_lacks_is_the_one_doubt(demo, aligned):
 
 def test_song_facts(aligned):
     assert aligned["key"]["name"] == "A"
-    assert 95 <= aligned["bpm"] <= 105
     assert abs(aligned["tuning_cents"]) <= 10
     assert aligned["coverage"] > 0.95
     assert aligned["advice"] == [] and aligned["shift_check"]["best"] == 2
@@ -244,3 +243,82 @@ def test_a_colored_chord_is_no_doubt_but_the_wrong_third_is(tmp_path):
     assert [(d["expected"], d["heard"]) for d in items] == [("E", "Em")]
     assert items[0]["margin"] >= 0.1
     assert [g["heard"] for g in r["chords"][1:3]] == ["Asus2", "Bsus4"]
+
+
+@pytest.mark.parametrize(
+    ("song", "chart", "missing"),
+    [
+        (["C", "G", "Am", "F"] * 2, "C  Am  F  (2x)", "G"),
+        (["D", "G", "A", "Bm"] * 2, "D  A  Bm  (2x)", "G"),
+    ],
+)
+def test_a_chord_the_chart_leaves_out_is_a_doubt(tmp_path, song, chart, missing):
+    # the chord before it is held over two bars; the bar the chart lacks is found inside that stretch
+    w = write_demo(tmp_path, [("Verse", song)], chart=chart + "\n")
+    r = align(w["stems"], Path(w["chart"]))
+    items = [d for s in r["doubts"] for d in s["items"]]
+    bars = [x for x in w["truth"] if x["chord"] == missing]
+    assert len(items) == len(bars)
+    for d, x in zip(items, bars, strict=True):
+        assert d["heard"] == missing
+        assert abs(d["start"] - x["start"]) < 0.4 and abs(d["end"] - x["end"]) < 0.4
+
+
+def test_the_charts_tuning_line_moves_what_the_shapes_sound(tmp_path):
+    # a band a half step down: G D Em C shapes sound F# C# D#m B, and the chart says so in its tuning line
+    song = [("Verse", ["F#", "C#", "D#m", "B"] * 2)]
+    w = write_demo(tmp_path, song, chart="Tuning: Eb Ab Db Gb Bb Eb\nG D Em C (2x)\n")
+    r = align(w["stems"], Path(w["chart"]))
+    assert (r["capo"], r["tuning_offset"], r["shift"]) == (0, -1, -1)
+    assert r["doubts"] == [] and r["advice"] == []
+    assert chord_at(r, 1.0)["chord"] == "F#" and chord_at(r, 1.0)["chart_chord"] == "G"
+
+
+def test_position_is_the_index_in_the_chart_sequence(demo):
+    from ai_playalong import Chart, Section
+
+    chart = Chart(None, 2, [Section("Verse", ["G", "nonsense", "D", "Em", "C"])])
+    r = align(demo["stems"], chart)
+    g = chord_at(r, 3.0)
+    assert (g["chart_chord"], g["position"]) == ("D", 2) and chart.sequence[2].chord == "D"
+    with pytest.raises(ValueError, match="none of the chart's chords"):
+        align(demo["stems"], Chart(None, None, [Section("Verse", ["nonsense"])]))
+
+
+def test_capo_without_a_chart_is_an_error(demo):
+    with pytest.raises(ValueError, match="need a chart"):
+        align(demo["stems"], capo=2)
+
+
+def test_a_file_that_is_not_audio_says_which(tmp_path):
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "GUITAR.WAV").write_bytes(b"not audio at all" * 100)
+    with pytest.raises(ValueError, match="cannot read audio from .*GUITAR.WAV"):
+        align(tmp_path / "s")
+    (tmp_path / "song.m4a").write_bytes(b"\x00" * 1000)
+    with pytest.raises(ValueError, match="convert other formats first"):
+        align(tmp_path / "song.m4a")
+
+
+def test_without_a_chart_unclear_chords_are_doubts(demo):
+    r = align(demo["stems"], unclear_below=1.01)
+    items = [d for s in r["doubts"] for d in s["items"]]
+    assert len(items) == sum(g["chord"] != "N" for g in r["chords"])
+    assert all(d["reason"] == "the chord is unclear in the audio" and d["margin"] is None for d in items)
+
+
+def test_a_short_silence_joins_the_chord_before_it(tmp_path):
+    stems, truth = render([("Verse", ["C", "G", "Am", "F"])], bpm=100, beats_per_chord=4)
+    (tmp_path / "s").mkdir()
+    gap = slice(int(3.9 * SR), int(4.1 * SR))  # a fifth of a second of nothing, inside the G bar
+    for name, y in stems.items():
+        y = y.copy()
+        y[gap] = 0.0
+        sf.write(tmp_path / "s" / f"{name}.wav", y, SR)
+    r = align(tmp_path / "s", "C G Am F")
+    assert [g["chord"] for g in r["chords"] if g["chord"] != "N"] == ["C", "G", "Am", "F"]
+    assert "N" not in [g["chord"] for g in r["chords"][:-1]]
+
+
+def test_the_tempo_is_not_rounded_to_a_frame(demo, aligned):
+    assert 99.6 <= aligned["bpm"] <= 100.4

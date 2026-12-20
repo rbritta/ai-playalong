@@ -14,13 +14,17 @@ PITCH = {
     "H": 11,  # the B of German and Scandinavian charts (their own "B" is B flat, which cannot be told apart)
 }  # fmt: skip
 ROOT = r"(?:[A-G](?:#|b)?|H)"
+# the slash bass may be written in lower case, as some charts do (D/f#)
+BASS = r"(?:[A-Ga-g](?:#|b)?|H)"
+# tensions written after the quality, as in A7(9), Am(9), E7(#9), C6(9) or G7(13)
+TENSIONS = {"b9": 1, "9": 2, "#9": 3, "11": 5, "#11": 6, "b13": 8, "13": 9}
 
 # (suffix pattern, intervals): the first that matches wins, so longer suffixes come first. Besides the usual
 # English spellings this reads the ones common in Latin American and European charts: 7M and 7+ for maj7,
 # the degree sign for dim, (9) for add9, 4 for sus4.
 QUALITIES = [
     (r"^(7M|7\+|maj7|M7|\u0394)", (0, 4, 7, 11)),
-    (r"^(m7\(?b5\)?|\u00f8)", (0, 3, 6, 10)),
+    (r"^(m7\(?b5\)?|m7\(?5-\)?|m7-5|\u00f8)", (0, 3, 6, 10)),
     (r"^(dim|\u00b0|\u00ba)7?", (0, 3, 6)),
     (r"^(aug|\+|5\+)", (0, 4, 8)),
     (r"^(m\(?7M\)?|m\(?maj7\)?|mM7)", (0, 3, 7, 11)),
@@ -59,30 +63,45 @@ def parse_chord(name: str) -> Chord | None:
     rest, bass = m.group(2), None
     if "/" in rest:
         before, after = rest.rsplit("/", 1)
-        mb = re.match(rf"^({ROOT})", after)
-        if mb and mb.group(1) in PITCH:
-            bass = PITCH[mb.group(1)]
+        mb = re.match(rf"^({BASS})", after)
+        if mb and _note(mb.group(1)) is not None:
+            bass = _note(mb.group(1))
             rest = before
-    intervals = (0, 4, 7)
+    intervals: tuple[int, ...] = (0, 4, 7)
     for pattern, iv in QUALITIES:
-        if re.match(pattern, rest):
+        if q := re.match(pattern, rest):
             intervals = iv
+            rest = rest[q.end() :]
             break
+    for t in re.findall(r"(?:^|[(,/ ]|add)([b#]?(?:9|11|13))(?=$|[),/ ])", rest):
+        if TENSIONS[t] not in intervals:
+            intervals = (*intervals, TENSIONS[t])
     return Chord(s, root, tuple((root + i) % 12 for i in intervals), root if bass is None else bass)
+
+
+def _note(name: str) -> int | None:
+    return PITCH.get(name[:1].upper() + name[1:])
+
+
+def _rename(name: str, pick) -> str:
+    """The chord name with its root and slash bass renamed by pick(pitch class) -> note name; not a chord: unchanged."""
+    s = str(name)
+    m = re.match(rf"^({ROOT})(.*)$", s)
+    if not m or m.group(1) not in PITCH:
+        return s
+
+    def bass(b: re.Match) -> str:
+        p = _note(b.group(1))
+        return b.group(0) if p is None else "/" + pick(p)
+
+    return pick(PITCH[m.group(1)]) + re.sub(rf"/({BASS})", bass, m.group(2), count=1)
 
 
 def transpose(name: str, semitones: int) -> str:
     """Move a chord name by semitones, the slash bass too: transpose('G6/B', 2) == 'A6/C#'. Not a chord: unchanged."""
-    s = str(name)
-    m = re.match(rf"^({ROOT})(.*)$", s)
-    if not m or m.group(1) not in PITCH or not semitones:
-        return s
-
-    def move(note: str) -> str:
-        return NOTE_NAMES[(PITCH[note] + semitones) % 12]
-
-    rest = re.sub(rf"/({ROOT})", lambda b: "/" + move(b.group(1)) if b.group(1) in PITCH else b.group(0), m.group(2), count=1)
-    return move(m.group(1)) + rest
+    if not semitones:
+        return str(name)
+    return _rename(name, lambda p: NOTE_NAMES[(p + semitones) % 12])
 
 
 def template(name: str) -> tuple[np.ndarray, int] | tuple[None, None]:
@@ -101,8 +120,9 @@ def template(name: str) -> tuple[np.ndarray, int] | tuple[None, None]:
 
 SHARP_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
-# keys written with flats; every other key is written with sharps
-FLAT_KEYS = {"F", "Bb", "Eb", "Ab", "Db", "Gb", "Dm", "Gm", "Cm", "Fm", "Bbm", "Ebm"}
+# keys written with flats; every other key is written with sharps (F# rather than Gb, D#m rather than Ebm, as
+# guitar charts mostly do)
+FLAT_KEYS = {"F", "Bb", "Eb", "Ab", "Db", "Dm", "Gm", "Cm", "Fm", "Bbm"}
 
 
 def uses_flats(key: str | None) -> bool:
@@ -116,19 +136,8 @@ def uses_flats(key: str | None) -> bool:
 
 def spell(name: str, flats: bool) -> str:
     """The same chord with its root and slash bass written with flats or with sharps: spell('G#m/D#', True) == 'Abm/Eb'."""
-    s = str(name)
-    m = re.match(rf"^({ROOT})(.*)$", s)
-    if not m or m.group(1) not in PITCH:
-        return s
     names = FLAT_NAMES if flats else SHARP_NAMES
-    rest = re.sub(rf"/({ROOT})", lambda b: "/" + names[PITCH[b.group(1)]] if b.group(1) in PITCH else b.group(0), m.group(2), count=1)
-    return names[PITCH[m.group(1)]] + rest
-
-
-def same_notes(a: str, b: str) -> bool:
-    """Whether two names sound the same chord, inversions aside: 'A7+' and 'Amaj7', 'D/F#' and 'D'."""
-    ca, cb = parse_chord(a), parse_chord(b)
-    return bool(ca and cb and set(ca.notes) == set(cb.notes))
+    return _rename(name, lambda p: names[p])
 
 
 def variant_of(a: str, b: str) -> bool:

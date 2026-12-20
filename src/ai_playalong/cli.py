@@ -20,19 +20,22 @@ def _clock(s: float) -> str:
     return f"{tenths // 600}:{(tenths % 600) / 10:04.1f}"
 
 
+def _quoted(path: str) -> str:
+    return f'"{path}"' if any(c in path for c in " &()'") else path
+
+
 def _read_text(name: str) -> str:
-    """A chart file, or stdin for '-': UTF-8 (with or without a BOM), else Windows-1252, which most other charts are."""
-    data = sys.stdin.buffer.read() if name == "-" else Path(name).read_bytes()
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return data.decode("cp1252", errors="replace")
+    """A chart file, or stdin for '-', decoded as the library decodes chart files."""
+    from .chart import decode_chart
+
+    return decode_chart(sys.stdin.buffer.read() if name == "-" else Path(name).read_bytes())
 
 
 def _print_alignment(r: dict, out=None) -> None:
     out = out or sys.stdout
     key = r["key"]
-    shift = f", chart moved {r['shift']:+d} semitones" if r["with_chart"] and r["shift"] else ""
+    n = r["shift"]
+    shift = f", chart moved {n:+d} semitone{'s' if abs(n) != 1 else ''}" if r["with_chart"] and n else ""
     ambiguous = " or its relative" if key.get("ambiguous") and key["name"] else ""
     print(f"key {key['name'] or '?'}{ambiguous}, {r['bpm']} BPM, tuning {r['tuning_cents']:+d} cents{shift}", file=out)
     width = max([len(g["chord"]) for g in r["chords"]] + [3])
@@ -46,7 +49,7 @@ def _print_alignment(r: dict, out=None) -> None:
         line += f"{g['chord']:<{width}}"
         if sections:
             line += f"  {g['section'] or '':<{sections}}"
-        if g["chart_chord"] and g["chart_chord"] != g["chord"]:
+        if g["chart_chord"] and r["shift"]:
             line += f"  {g['chart_chord'] + ' shape':<{width + 6}}"
         print((line + ("  ?" if i in doubtful else "")).rstrip(), file=out)
     n = sum(len(s["items"]) for s in r["doubts"])
@@ -119,7 +122,9 @@ def main(argv: list[str] | None = None) -> int:
         if o.cmd == "align":
             from .aligner import align
 
-            if not o.chart and (o.capo is not None or o.transpose):
+            if o.chart == "":
+                raise ValueError("--chart needs a file name (or - for stdin)")
+            if o.chart is None and (o.capo is not None or o.transpose):
                 raise ValueError("--capo and --transpose move a chart's chords: they need --chart")
             chart = _read_text(o.chart) if o.chart else None
             r = align(o.source, chart, capo=o.capo, transpose_by=o.transpose)
@@ -130,15 +135,18 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         from .synth import write_demo
 
-        w = write_demo(o.folder)
+        folder = Path(o.folder)
+        if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            raise ValueError(f"{folder} is not empty: the demo writes stems, song.wav and chart.txt, so give it a new folder")
+        w = write_demo(folder)
         print(f"wrote {w['stems']}, {w['song']} and {w['chart']}")
-        print(f"next: ai-playalong align {w['stems']} --chart {w['chart']}")
+        print(f"next: ai-playalong align {_quoted(w['stems'])} --chart {_quoted(w['chart'])}")
         return 0
     except KeyboardInterrupt:
         print("ai-playalong: interrupted", file=sys.stderr)
         return 130
     except Exception as e:  # noqa: BLE001 - a command line tool answers with a message, not a traceback
-        if os.environ.get("AI_PLAYALONG_DEBUG"):
+        if os.environ.get("AI_PLAYALONG_DEBUG", "").lower() in ("1", "true", "yes"):
             raise
         detail = str(e) or type(e).__name__
         known = isinstance(e, (OSError, ValueError, RuntimeError))

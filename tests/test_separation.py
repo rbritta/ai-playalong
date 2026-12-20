@@ -23,7 +23,7 @@ def song(tmp_path):
 def fake_demucs(monkeypatch):
     calls = []
 
-    def run(cmd, timeout=None, progress=False, stems=("drums", "bass", "vocals", "guitar", "piano", "other"), code=0):
+    def run(cmd, timeout=None, progress=False, cwd=None, stems=("drums", "bass", "vocals", "guitar", "piano", "other"), code=0):
         calls.append(cmd)
         out = Path(cmd[cmd.index("-o") + 1]) / MODEL / Path(cmd[-1]).stem
         out.mkdir(parents=True)
@@ -49,6 +49,8 @@ def test_stems_are_moved_out_with_their_loudness(song, tmp_path, fake_demucs):
     assert stems["piano"]["db"] < -100  # silence: no piano in this song
     assert -25 < stems["drums"]["db"] < -15
     assert MODEL in fake_demucs[0]
+    # -P: a demucs.py in the user's folder must not run instead of Demucs
+    assert fake_demucs[0][1] == "-P"
 
 
 def test_mp3_is_asked_for_by_default(song, tmp_path, fake_demucs):
@@ -59,7 +61,7 @@ def test_mp3_is_asked_for_by_default(song, tmp_path, fake_demucs):
 
 def test_a_failed_run_says_why(song, tmp_path, monkeypatch, fake_demucs):
     monkeypatch.setattr(
-        separation, "_run", lambda cmd, *a: subprocess.CompletedProcess(cmd, 1, "", "loading\nRuntimeError: out of memory\n")
+        separation, "_run", lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 1, "", "loading\nRuntimeError: out of memory\n")
     )
     with pytest.raises(SeparationError, match="out of memory"):
         separate(song, tmp_path / "out")
@@ -67,7 +69,7 @@ def test_a_failed_run_says_why(song, tmp_path, monkeypatch, fake_demucs):
 
 def test_no_guitar_stem_is_an_error(song, tmp_path, monkeypatch, fake_demucs):
     run = separation._run
-    monkeypatch.setattr(separation, "_run", lambda cmd, *a: run(cmd, stems=("drums", "bass")))
+    monkeypatch.setattr(separation, "_run", lambda cmd, *a, **k: run(cmd, stems=("drums", "bass")))
     with pytest.raises(SeparationError, match="no guitar"):
         separate(song, tmp_path / "out")
 
@@ -86,7 +88,7 @@ def test_without_ffmpeg_it_says_so_before_starting(song, tmp_path, fake_demucs, 
 
 
 def test_a_timeout_stops_it(song, tmp_path, fake_demucs, monkeypatch):
-    def slow(cmd, timeout, progress):
+    def slow(cmd, timeout, progress, cwd=None):
         raise subprocess.TimeoutExpired(cmd, timeout)
 
     monkeypatch.setattr(separation, "_run", slow)

@@ -1,6 +1,6 @@
 import pytest
 
-from ai_playalong.chart import Slot, chord_line, is_chord, read_chart
+from ai_playalong.chart import Slot, chord_line, decode_chart, is_chord, read_chart, read_chart_file, tuning_offset
 
 CHART = """Key: E
 [Intro] E  B  C#m  A7+ (2x)
@@ -59,7 +59,14 @@ def test_capo_and_x2():
 
 @pytest.mark.parametrize(
     ("line", "capo"),
-    [("Capo 2", 2), ("capo on the 5th fret", 5), ("CAPO: 7", 7), ("Capo: none (tune down 1/2 step)", None)],
+    [
+        ("Capo 2", 2),
+        ("capo on the 5th fret", 5),
+        ("CAPO: 7", 7),
+        ("Capo: none (tune down 1/2 step)", None),
+        ("Capodanno 2020", None),
+        ("Capo 20", None),
+    ],
 )
 def test_the_capo_line_in_its_usual_spellings(line, capo):
     assert read_chart(f"{line}\nG  D\n").capo == capo
@@ -153,3 +160,68 @@ def test_what_counts_as_a_chord():
         assert is_chord(ok), ok
     for no in ["Day", "And", "the", "Go", "C1234", "Hm7x"]:
         assert not is_chord(no), no
+
+
+@pytest.mark.parametrize(
+    ("line", "chords"),
+    [
+        ("|: G | D | Em | C :|", ["G", "D", "Em", "C"] * 2),
+        ("||: G D :|| x3", ["G", "D"] * 3),
+        ("G ---- D ---- Em ---- C", ["G", "D", "Em", "C"]),
+        ("G  D/f#  Em", ["G", "D/f#", "Em"]),
+        ("G  D  (palm mute)  Em", ["G", "D", "Em"]),
+        ("e|--0--2--|", None),
+        ("--3--5--", None),
+    ],
+)
+def test_more_ways_to_write_a_chord_line(line, chords):
+    assert chord_line(line) == chords
+
+
+def test_the_capo_beside_the_key_or_the_tuning():
+    c = read_chart("Key: G  Capo: 2\nG D Em C\n")
+    assert (c.key, c.capo) == ("G", 2)
+    c = read_chart("Tuning: standard, capo 3\nG D\n")
+    assert (c.tuning, c.capo) == ("standard", 3)
+
+
+def test_lyrics_that_look_like_labels_stay_lyrics():
+    c = read_chart("and she said:\nG D Em C\nTuning in the dark\n")
+    assert [s.name for s in c.sections] == ["Part 1"] and c.tuning is None
+
+
+def test_repeats_after_a_bracketed_name_and_chordpro_comments_in_any_language():
+    c = read_chart("[Chorus] x2\nG D\n")
+    assert c.sections[0].chords == ["G", "D"] * 2
+    c = read_chart("{c: Estribillo}\n[G]la [D]la\n{c: Play it softly}\n")
+    assert [s.name for s in c.sections] == ["Estribillo"]
+
+
+@pytest.mark.parametrize(
+    ("tuning", "offset"),
+    [
+        ("E A D G B E", 0),
+        ("Eb Ab Db Gb Bb Eb", -1),
+        ("D A D G B E", 0),
+        ("D G C F A D", -2),
+        ("half step down", -1),
+        ("Eb standard", -1),
+        ("whole step down", -2),
+        ("drop C#", -1),
+        ("standard", 0),
+        ("D G D G B D", None),
+        (None, None),
+    ],
+)
+def test_tuning_offset(tuning, offset):
+    assert tuning_offset(tuning) == offset
+
+
+def test_chart_files_in_other_encodings(tmp_path):
+    text = "[Br\u00fccke]\nG  D\n"
+    for enc in ("utf-8", "utf-8-sig", "utf-16", "cp1252"):
+        f = tmp_path / f"chart-{enc}.txt"
+        f.write_bytes(text.encode(enc))
+        assert read_chart_file(f).sections[0].name == "Br\u00fccke", enc
+    with pytest.raises(ValueError, match="not a text file"):
+        decode_chart(bytes(range(256)) * 20)

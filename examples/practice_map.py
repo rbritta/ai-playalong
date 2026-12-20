@@ -14,16 +14,16 @@ import argparse
 import json
 from pathlib import Path
 
-from ai_playalong import align, read_chart
+from ai_playalong import align
 
 
-def practice_map(source: str, chart_file: str, capo: int | None = None) -> dict:
-    chart = read_chart(Path(chart_file).read_text(encoding="utf-8"))
-    r = align(source, chart, capo=capo)
+def practice_map(source: str, chart_file: str, capo: int | None = None, transpose_by: int = 0) -> dict:
+    r = align(source, Path(chart_file), capo=capo, transpose_by=transpose_by)
     return {
         "key": r["key"]["name"],
         "bpm": r["bpm"],
-        "capo": r["shift"],
+        "capo": r["capo"],
+        "tuning": r["tuning_offset"],
         # what the player scrolls: the shape to play (as written on the chart) and what it sounds like
         "chords": [
             {
@@ -50,7 +50,8 @@ def main() -> None:
     ap.add_argument("source", help="a folder of stems or a song file")
     ap.add_argument("chart")
     ap.add_argument("out")
-    ap.add_argument("--capo", type=int)
+    ap.add_argument("--capo", type=int, help="the fret of the capo, when the chart does not say it")
+    ap.add_argument("--transpose", type=int, default=0, help="semitones the song is moved from the chart")
     ap.add_argument("--separate", action="store_true", help="split the song into stems first (needs the separate extra)")
     o = ap.parse_args()
     source = o.source
@@ -60,7 +61,7 @@ def main() -> None:
         stems = Path(o.out).with_suffix("") / "stems"
         separate(o.source, stems)
         source = str(stems)
-    m = practice_map(source, o.chart, o.capo)
+    m = practice_map(source, o.chart, o.capo, o.transpose)
     Path(o.out).write_text(json.dumps(m, indent=1), encoding="utf-8")
     print(f"{len(m['chords'])} chords, {len(m['check'])} to check, written to {o.out}")
 

@@ -104,3 +104,30 @@ def test_clock(s, clock):
     from ai_playalong.cli import _clock
 
     assert _clock(s) == clock
+
+
+def test_the_demo_wants_a_new_folder(tmp_path, capsys):
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "chart.txt").write_text("my own chart", encoding="utf-8")
+    assert main(["demo", str(tmp_path / "mine")]) == 2
+    assert "not empty" in capsys.readouterr().err
+    assert (tmp_path / "mine" / "chart.txt").read_text(encoding="utf-8") == "my own chart"
+
+
+def test_an_empty_chart_name_is_an_error(demo, capsys):
+    assert main(["align", demo["stems"], "--chart", ""]) == 2
+    assert "needs a file name" in capsys.readouterr().err
+
+
+def test_a_binary_file_is_not_a_chart(tmp_path, capsys):
+    f = tmp_path / "song.wav"
+    f.write_bytes(bytes(range(256)) * 20)
+    assert main(["chart", str(f)]) == 2
+    assert "not a text file" in capsys.readouterr().err
+
+
+def test_one_semitone_is_singular(demo, capsys):
+    assert main(["align", demo["stems"], "--chart", demo["chart"], "--capo", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "chart moved +1 semitone\n" in out
+    assert "better +1 semitone from" in out

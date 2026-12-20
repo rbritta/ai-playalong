@@ -6,7 +6,6 @@ from ai_playalong.chords import (
     VOCABULARY_VECTORS,
     candidates,
     parse_chord,
-    same_notes,
     spell,
     template,
     transpose,
@@ -38,6 +37,13 @@ from ai_playalong.chords import (
         ("C-7", (0, 3, 7, 10), 0),
         ("D/F#", (2, 6, 9), 6),
         ("H7", (11, 3, 6, 9), 11),
+        ("Am(9)", (9, 0, 4, 11), 9),
+        ("A7(9)", (9, 1, 4, 7, 11), 9),
+        ("E7(#9)", (4, 8, 11, 2, 7), 4),
+        ("C6(9)", (0, 4, 7, 9, 2), 0),
+        ("G7(13)", (7, 11, 2, 5, 4), 7),
+        ("D/f#", (2, 6, 9), 6),
+        ("Bm7(5-)", (11, 2, 5, 9), 11),
     ],
 )
 def test_names_read_as_pitch_classes(name, notes, bass):
@@ -59,6 +65,7 @@ def test_transpose_moves_the_slash_bass_too():
     assert transpose("Db7", 12) == "C#7"
     assert transpose("A7/4", 2) == "B7/4"  # 7/4 is a suspension, not a bass note
     assert transpose("N", 3) == "N"
+    assert transpose("D/f#", 2) == "E/G#"
     assert transpose("G", 0) == "G"
 
 
@@ -83,17 +90,11 @@ def test_sevenths_and_inversions_pay_a_little_to_win():
 
 def test_spelling_follows_the_key():
     assert uses_flats("Eb") and uses_flats("Cm") and uses_flats("F")
+    assert not uses_flats("F#") and not uses_flats("Gb")  # six sharps rather than six flats, as guitar charts do
     assert not uses_flats("E") and not uses_flats("Am") and not uses_flats(None)
     assert spell("G#m/D#", True) == "Abm/Eb"
     assert spell("Bb7", False) == "A#7"
     assert spell("N", True) == "N"
-
-
-def test_same_notes_ignores_how_the_chord_is_written():
-    assert same_notes("A7+", "Amaj7")
-    assert same_notes("C/E", "C")
-    assert not same_notes("C", "Cm")
-    assert not same_notes("C", None)
 
 
 @pytest.mark.parametrize(

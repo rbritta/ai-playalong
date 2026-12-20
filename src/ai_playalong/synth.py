@@ -11,9 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .aligner import SR
 from .chords import parse_chord
-
-SR = 22050
 
 # what the song plays (sounding), as (section, chords); each chord lasts `beats_per_chord` beats
 DEMO_SONG = [
@@ -68,6 +67,8 @@ def render(
     start = 0.0
     for (sec, name), length in zip(chords, lengths, strict=True):
         c = parse_chord(name)
+        if c is None:
+            raise ValueError(f"not a chord: {name!r}")
         truth.append({"start": round(start, 3), "end": round(start + length * beat, 3), "chord": name, "section": sec})
         # a strummed voicing: the bass note low, the chord tones between G3 and F#4
         voicing = [40 + (c.bass - 4) % 12] + [55 + (p - 7) % 12 for p in c.notes]
@@ -93,7 +94,10 @@ def render(
 
 
 def write_demo(folder: str | os.PathLike, song: list[tuple[str, list[str]]] | None = None, chart: str | None = None, **kw) -> dict:
-    """Write folder/stems/*.wav, folder/song.wav (the mix) and folder/chart.txt; return their paths and the truth."""
+    """Write folder/stems/*.wav, folder/song.wav (the mix) and folder/chart.txt; return their paths and the truth.
+
+    Without `song`, the demo song and its chart (with its capo, its missing repeat and its wrong chord). With a
+    `song` and no `chart`, a chart that writes the song exactly, one section per entry."""
     import soundfile as sf
 
     out = Path(folder)
@@ -103,5 +107,7 @@ def write_demo(folder: str | os.PathLike, song: list[tuple[str, list[str]]] | No
         sf.write(out / "stems" / f"{name}.wav", y, SR, subtype="PCM_16")
     mix = sum(stems.values())
     sf.write(out / "song.wav", mix / (np.abs(mix).max() + 1e-9) * 0.8, SR, subtype="PCM_16")
-    (out / "chart.txt").write_text(DEMO_CHART if chart is None else chart, encoding="utf-8")
+    if chart is None:
+        chart = DEMO_CHART if song is None else "".join(f"[{sec}]\n{'  '.join(cs)}\n\n" for sec, cs in song)
+    (out / "chart.txt").write_text(chart, encoding="utf-8")
     return {"stems": str(out / "stems"), "song": str(out / "song.wav"), "chart": str(out / "chart.txt"), "truth": truth}
