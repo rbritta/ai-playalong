@@ -212,46 +212,67 @@ def estimate_key(chroma: np.ndarray) -> dict:
 def viterbi(
     s: np.ndarray,
     section_starts: list[int],
+    line_starts: list[int] | None = None,
+    min_units: int = 2,
     move_on: float = 0.12,
     skip: float = 0.9,
     jump_back: float = 0.6,
+    jump_line: float = 1.2,
     jump_mid: float = 3.0,
 ) -> np.ndarray:
     """The chart position at each column. s: (positions, columns) fit of each position at each column.
 
-    From position i the next column stays at i (free), moves to i+1 (`move_on`), or skips to i+2 (`skip`).
-    From the last position of a section it may jump to the start of any section (`jump_back`): charts write a
-    section once and the song plays it again. A jump from the middle of a section costs `jump_mid`, so a chord
-    the chart gets wrong is not explained away by a section that happens to start with the right one. It may
-    start at any section's start."""
+    A position lasts at least `min_units` columns (a beat), so the path cannot rush through the rest of a section
+    in slivers to dodge a chord the chart gets wrong. Then it stays (free), moves to the next position
+    (`move_on`) or skips one (`skip`). From the last position of a section it may jump to the start of any
+    section (`jump_back`): charts write a section once and the song plays it again. From the end of a chart line
+    it may jump to the start of any line (`jump_line`): a tag, a repeat the recording leaves out, a song that
+    starts mid-section. From anywhere else, a jump to a section's start costs `jump_mid`, so a chord the chart
+    gets wrong is not explained away by a section that happens to start with the right one. The path starts at a
+    section's start, or at a line's start for `jump_back`."""
     n, t_len = s.shape
     neg = -1e9
-    d = np.full((n, t_len), neg)
-    came = np.zeros((n, t_len), dtype=np.int32)
     starts = np.array(sorted(set(section_starts) | {0}), dtype=np.int32)
+    lines = np.array(sorted(set(line_starts or []) | set(starts.tolist())), dtype=np.int32)
     ends = np.array(sorted({i - 1 for i in starts if i > 0} | {n - 1}), dtype=np.int32)
-    first = np.full(n, neg)
-    first[starts] = 0.0
-    d[:, 0] = first + s[:, 0]
-    idx = np.arange(n)
+    line_ends = np.array(sorted({i - 1 for i in lines if i > 0} | {n - 1}), dtype=np.int32)
+    m = max(1, int(min_units))
+    # state k * n + i: position i, its (k + 1)-th column; the last stage (k = m - 1) holds every column after
+    d = np.full(m * n, neg)
+    d[lines] = -jump_back
+    d[starts] = 0.0
+    d[:n] += s[:, 0]
+    came = np.zeros((m * n, t_len), dtype=np.int32)
+    idx = np.arange(m * n)
+    last = (m - 1) * n
     for t in range(1, t_len):
-        p = d[:, t - 1]
-        nxt = np.full(n, neg)
-        nxt[1:] = p[:-1] - move_on
-        jump2 = np.full(n, neg)
-        jump2[2:] = p[:-2] - skip
-        from_end = int(ends[np.argmax(p[ends])])
-        from_any = int(np.argmax(p))
-        src, cost = (from_end, jump_back) if p[from_end] - jump_back >= p[from_any] - jump_mid else (from_any, jump_mid)
-        back = np.full(n, neg)
-        back[starts] = p[src] - cost
-        k = np.argmax(np.vstack([p, nxt, jump2, back]), axis=0)
-        d[:, t] = np.choose(k, [p, nxt, jump2, back]) + s[:, t]
-        came[:, t] = np.select([k == 1, k == 2, k == 3], [idx - 1, idx - 2, np.full(n, src)], idx)
+        done = d[last:]  # positions that have lasted long enough to be left
+        enter = np.full(n, neg)
+        src = np.full(n, -1)
+        enter[1:], src[1:] = done[:-1] - move_on, np.arange(n - 1)
+        if n > 2:
+            better = done[:-2] - skip > enter[2:]
+            enter[2:][better], src[2:][better] = done[:-2][better] - skip, np.arange(n - 2)[better]
+        for targets, sources, cost in ((starts, ends, jump_back), (lines, line_ends, jump_line), (starts, np.arange(n), jump_mid)):
+            k = int(sources[np.argmax(done[sources])])
+            better = done[k] - cost > enter[targets]
+            enter[targets[better]], src[targets[better]] = done[k] - cost, k
+        new = np.full(m * n, neg)
+        new[:n] = enter
+        came[:n, t] = last + src
+        for k in range(1, m):
+            new[k * n : (k + 1) * n] = d[(k - 1) * n : k * n]
+            came[k * n : (k + 1) * n, t] = idx[(k - 1) * n : k * n]
+        stay = d[last:] > new[last:]
+        new[last:][stay] = d[last:][stay]
+        came[last:, t][stay] = idx[last:][stay]
+        new += np.tile(s[:, t], m)
+        d = new
+    state = int(np.argmax(d))
     path = np.zeros(t_len, dtype=np.int32)
-    path[-1] = int(np.argmax(d[:, -1]))
-    for t in range(t_len - 1, 0, -1):
-        path[t - 1] = came[path[t], t]
+    for t in range(t_len - 1, -1, -1):
+        path[t] = state % n
+        state = came[state, t]
     return path
 
 
@@ -333,12 +354,13 @@ def align(
         vectors, basses = zip(*(template(sounds) for _, _, sounds in slots), strict=True)
         vectors, basses = np.array(vectors), np.array(basses)
         section_starts = [k for k, (_, sl, _) in enumerate(slots) if k == 0 or sl.section != slots[k - 1][1].section]
+        line_starts = [k for k, (_, sl, _) in enumerate(slots) if k and sl.line is not None and sl.line != slots[k - 1][1].line]
 
         def fit_path(vs: np.ndarray, bx: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
             s = score(cs, bs, vs, bx)
             s[:, silent] = 0.0
             # a beat weighs the same against the transition costs however many columns it is split into
-            path = viterbi(s / per_beat, section_starts)
+            path = viterbi(s / per_beat, section_starts, line_starts, min_units=per_beat)
             heard_units = ~silent
             mean_fit = float(s[path, np.arange(n_units)][heard_units].mean()) if heard_units.any() else 0.0
             return s, path, mean_fit
@@ -352,9 +374,11 @@ def align(
         best_k = max(by_shift, key=by_shift.get)
         shift_check = {"best": shift + best_k, "fit": round(by_shift[best_k], 3), "fit_as_placed": round(used_fit, 3)}
         if best_k and by_shift[best_k] - used_fit >= 0.05:
+            # chroma has no octave: -5 is also +7, so the capo that would explain it is taken modulo 12
+            hint = (capo_used + best_k) % 12
             advice.append(
                 f"the chart fits the audio better {best_k:+d} semitone{'s' if abs(best_k) != 1 else ''} from where it was placed"
-                + (f" (capo {shift + best_k}?)" if 0 < shift + best_k < 12 else "")
+                + (f" (capo {hint}?)" if hint else " (no capo?)")
             )
 
         for t in range(n_units):

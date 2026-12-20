@@ -233,7 +233,7 @@ def test_viterbi_does_not_leave_a_section_in_the_middle_for_a_cheap_match():
     for t, p in enumerate([0, 1, 2, 3, 3, 3]):
         s[p, t] = 1.0
     s[4, 2] = 1.3  # B's first chord fits the 3rd column a little better than A's 3rd position does
-    assert viterbi(s, [0, 4]).tolist()[:4] == [0, 1, 2, 3]
+    assert viterbi(s, [0, 4], min_units=1).tolist()[:4] == [0, 1, 2, 3]
 
 
 def test_a_colored_chord_is_no_doubt_but_the_wrong_third_is(tmp_path):
@@ -323,3 +323,35 @@ def test_a_short_silence_joins_the_chord_before_it(tmp_path):
 
 def test_the_tempo_is_not_rounded_to_a_frame(demo, aligned):
     assert 99.6 <= aligned["bpm"] <= 100.4
+
+
+@pytest.mark.parametrize("bar", [2, 4, 6])
+def test_a_wrong_chord_mid_section_is_a_doubt_where_it_is(tmp_path, bar):
+    # the path may not rush through the rest of the section in slivers and come back to dodge it
+    prog = ["C", "G", "Am", "F"] * 2
+    w = write_demo(tmp_path, [("Verse", prog)])
+    chart = list(prog)
+    chart[bar] = {"C": "Am", "Am": "C"}[prog[bar]]
+    r = align(w["stems"], "  ".join(chart))
+    x = w["truth"][bar]
+    items = [d for s in r["doubts"] for d in s["items"]]
+    assert len(items) == 1
+    (d,) = items
+    assert d["heard"] == prog[bar] and d["start"] < x["end"] and d["end"] > x["start"]
+    assert abs(d["start"] - x["start"]) < 0.35
+
+
+def test_a_tag_the_chart_does_not_write_is_not_a_doubt(tmp_path):
+    verse, chorus = ["C", "G", "Am", "F"] * 2, ["F", "G", "C", "Am", "F", "G", "C", "C"]
+    song = [("Verse", verse), ("Chorus", chorus), ("Tag", chorus[4:]), ("Verse", verse)]
+    w = write_demo(tmp_path, song, chart="[Verse]\nC  G  Am  F  (2x)\n\n[Chorus]\nF  G  C  Am\nF  G  C  C\n")
+    r = align(w["stems"], Path(w["chart"]))
+    assert r["doubts"] == []
+    tag = [x for x in w["truth"] if x["section"] == "Tag"]
+    assert chord_at(r, (tag[0]["start"] + tag[0]["end"]) / 2)["line"] == 6  # the chorus's second line, again
+
+
+def test_a_capo_above_6_is_suggested_too(demo):
+    # the demo sounds A E F#m D; D A Bm G are its shapes with the capo on the 7th fret
+    r = align(demo["stems"], "D  A  Bm  G")
+    assert r["advice"] == ["the chart fits the audio better -5 semitones from where it was placed (capo 7?)"]

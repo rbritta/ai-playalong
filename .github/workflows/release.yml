@@ -1,9 +1,9 @@
 name: Release
 
-# Tag a commit `vX.Y.Z` (the version in pyproject.toml) to run all of CI on it, build the wheel and the sdist, attest
-# where they were built, publish a GitHub Release whose notes are the CHANGELOG section of that version,
-# and publish the same files to PyPI by trusted publishing (no token: PyPI trusts this workflow, in the
-# `pypi` environment, as configured once on pypi.org).
+# Tag a commit `vX.Y.Z` (the __version__ in src/ai_playalong/__init__.py, with a dated CHANGELOG section) to run
+# all of CI on it, build the wheel and the sdist, attest where they were built, publish a GitHub Release whose
+# notes are the CHANGELOG section of that version, and publish the same files to PyPI by trusted publishing (no
+# token: PyPI trusts this workflow, in the `pypi` environment, as configured once on pypi.org).
 on:
   push:
     tags: ['v*']

@@ -89,35 +89,36 @@ for stretch in result["doubts"]:
 
 `section` is the chart's name for the block. A name that comes back is numbered (`Verse 2`), and chords before any name are `Part 1`.
 
-`confidence` means two things. With a chart, it is the chart chord's fit over the best fit any chord has on the same stretch (1 when the chart's chord is the best). Without a chart, it is how clearly the detected chord beats the best chord that is not a variant of it.
+`confidence` means two things, and neither is a probability. With a chart, it is the chart chord's fit over the best fit any chord has on the same stretch (1 when the chart's chord is the best); a wrong chord that shares two notes with the right one still scores about 0.9, so read the doubts, not this number. Without a chart, it is how clearly the detected chord beats the best chord that is not a variant of it.
 
 ## How it works
 
 1. **Beats** from an onset envelope of the drums plus half the rest of the band, with librosa's beat tracker. A gap longer than one and a half beats (an intro without drums, a break) is filled at the song's median beat, from 0 to the end. Each beat is cut in two, and chords change on those half beats.
 2. **A chroma per half beat** from guitar, piano and other (constant-Q, 36 bins per octave, at the tuning measured on the guitar), and the lowest notes from the bass stem. Vocals are left out: a melody is not a chord.
 3. **A template per chord**: the triad at weight 1, extensions at 0.55, and the lowest note (the root, or the bass of a slash chord) a quarter more. A chord's fit is the cosine with its template, plus 0.18 when its bass note sounds in the bass stem.
-4. **A Viterbi pass over the chart's positions**: each beat stays on the same chord for free, moves to the next for 0.12, skips one for 0.9, goes from the last chord of a section to the start of any section for 0.6, or leaves a section in the middle for 3.0.
+4. **A Viterbi pass over the chart's positions.** Each chart chord lasts at least a beat. Then it stays for free, moves to the next for 0.12, or skips one for 0.9. From the last chord of a section it may go to the start of any section for 0.6 (the repeats charts leave out), and from the end of a chart line to the start of any line for 1.2 (a tag, a repeat the recording skips, a song that starts mid-section). Leaving a section anywhere else costs 3.0, so a wrong chord is not explained away by another section that starts with the right one.
 5. **Doubts.** Over each stretch, the chart's chord is compared with 108 chords (12 roots: major, minor, 7, m7, maj7, and the triads' two inversions) and with the chart chord's root in twelve qualities (sus2, sus4, 6, add9, dim, aug and the rest). Sevenths and inversions start 0.04 and 0.03 behind, so they win only when they fit clearly better. If the best is not a variant of the chart's chord and fits at least 0.1 better, the stretch is a doubt. Otherwise, a run of at least four beats inside it where some other chord fits 0.3 better is the doubt, with the run's own start and end: a chord the chart leaves out, swallowed by its neighbour.
 6. **The other keys.** The same pass runs with the chart moved by -5 to +6 semitones; when one fits 0.05 better on average, `advice` says so.
 7. **Without a chart**, the 108 chords are smoothed by a Viterbi pass that prefers to stay, and a chord whose clarity is under 0.25 is a doubt.
 
 ## Related work
 
-Aligning a chord sequence from the web to audio, with jumps for the repeats it leaves out, is McVicar et al.'s *jump alignment* (Using online chord databases to enhance chord recognition, JNMR 2011). ChordSync (Poltronieri et al., ISMIR 2024) aligns chord annotations with a trained conformer. Chord recognition from audio alone: Chordino / NNLS Chroma (Mauch and Dixon 2010), madmom (Böck et al. 2016) and BTC (Park et al., ISMIR 2019); for beats, beat_this (Foscarin et al., ISMIR 2024). ai-playalong does no learning: it takes a chart as people write it, keeps the guitar's shapes and capo, and hands the disagreements to a person instead of deciding them.
+Aligning a chord sequence from the web to audio, with jumps for the repeats it leaves out, is McVicar et al.'s *jump alignment* (Using online chord databases to enhance chord recognition, JNMR 2011); Mauch, Fujihara and Goto aligned incomplete internet-style chord annotations to audio for lyrics alignment (SMC 2010, IEEE TASLP 2012). ChordSync (Poltronieri et al., ISMIR 2024) aligns chord annotations with a trained conformer. Chord recognition from audio alone: Chordino / NNLS Chroma (Mauch and Dixon 2010), madmom (Böck et al. 2016) and BTC (Park et al., ISMIR 2019); for beats, beat_this (Foscarin et al., ISMIR 2024). ai-playalong does no learning: it takes a chart as people write it, keeps the guitar's shapes and capo, and hands the disagreements to a person instead of deciding them.
 
 ## Limits
 
 - **Guitar first.** The tuning and the key are measured on the guitar stem (on all the harmony when separation left it near silent), and a folder of stems needs one.
-- **One real song so far.** Besides the synthesized songs in the tests, it was checked on one 4-minute pop-rock recording: 81 chord stretches and 11 doubts. A person had settled 4 doubts on that song by ear with an earlier version; this one flags 2 of those spots. The weights and margins are not calibrated beyond that.
+- **One real song so far.** Besides the synthesized songs in the tests, it was checked on one 4-minute pop-rock recording: 75 chord stretches and 8 doubts. A person had settled 4 doubts on that song by ear with an earlier version; this one flags 2 of those spots. The weights and margins are not calibrated beyond that.
 - **Major against minor is close.** On a clean synthesized song, Em where the chart says E fits 0.13 better, near the 0.1 margin; on a recording, a third buried in distortion can go either way.
-- **A wrong chord at a section's edge** can be taken for a jump to another section that starts with the chord heard. There is no doubt then, and the section name gives it away.
+- **A wrong chord at a section's or a line's edge** can be taken for a jump to another section or line that starts with the chord heard. There is no doubt then, and the section name or `line` gives it away.
+- **A wrong chord in the middle of a line** is a doubt where it is, but the doubt may cover only the start of its bar when the next chord fits the audio about as well: the rest of the bar goes to that chord.
 - **A chord the chart lacks** gets the chart's closest chord and a doubt, as in the demo, rather than the chord the chart should have had there. When it lasts less than four beats inside a longer stretch, it may go unflagged.
-- **Edges the audio cannot decide.** When a section ends on the chord the next one starts with, the edge between them is arbitrary (0:18.0 in the demo, where the song changes section at 0:19.2). When neither the chart's chord nor the next one fits a bar, the edge can land a half beat off (0:28.5 in the demo, where the G bar ends at 0:28.8).
+- **Edges the audio cannot decide.** When a section ends on the chord the next one starts with, the edge between them is arbitrary (0:21.0 in the demo, where the song changes section at 0:19.2). When neither the chart's chord nor the next one fits a bar, the edge can land a half beat off (0:28.5 in the demo, where the G bar ends at 0:28.8).
 - **Detection without a chart** names major, minor, 7, m7, maj7 and the triads' inversions; a sus or add9 chord comes out as the nearest of those.
 - **Tempo.** Above 150 BPM the beat tracker usually counts the off-beats too, so the half is reported; a song really played above 150 comes out at half speed. The beat grid assumes a steady tempo where it fills gaps.
-- **The key** can come out as the relative one (C for A minor); `ambiguous` says when.
+- **The key** is Krumhansl's profiles over the guitar's chroma. In minor songs it often comes out as the relative or the parallel key (F for D minor, E for E minor), and `ambiguous` does not catch every such case.
 - **Chart languages.** Section labels are read in any language, but the `Key`, `Capo` and `Tuning` lines only in English, and chords only as letters (no Do-Re-Mi). A `(2x)` at the end of a lyric line is not read.
-- **MP3 stems.** Demucs writes MP3 stems, which start about 25 ms late (the encoder's delay). The chord times are not corrected for it.
+- **Timing.** Beats and chord changes come out about 27 ms late on the synthesized songs (the onset envelope peaks after the attack), and MP3 stems add about 25 ms (the encoder's delay). Neither is corrected yet.
 - **Bring your own audio.** It does not download from streaming sites.
 
 ## Background
