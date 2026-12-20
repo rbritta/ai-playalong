@@ -5,8 +5,8 @@ import pytest
 import soundfile as sf
 
 from ai_playalong import align, read_chart
-from ai_playalong.aligner import estimate_key, viterbi
-from ai_playalong.synth import SR, render
+from ai_playalong.aligner import estimate_key, find_stem, split, viterbi
+from ai_playalong.synth import SR, render, write_demo
 
 
 def chord_at(result: dict, t: float) -> dict:
@@ -44,8 +44,12 @@ def test_the_chord_the_chart_lacks_is_the_one_doubt(demo, aligned):
     (d,) = items
     assert abs(d["start"] - miss["start"]) < 0.7 and abs(d["end"] - miss["end"]) < 0.7
     assert d["heard"] == "G"
-    assert d["reason"].startswith("the chart says ") and d["reason"].endswith("the audio sounds like G")
-    assert aligned["chords"][d["index"]]["confidence"] < 0.82
+    # the chorus's 4th chord on the chart (Em, F#m with the capo), not a chord from another section
+    assert d["reason"] == "the chart says F#m (the Em shape), the audio sounds like G"
+    assert d["expected"] == "F#m"
+    g = aligned["chords"][d["index"]]
+    assert (g["chart_chord"], g["section"], g["line"]) == ("Em", "Chorus", 9)
+    assert g["confidence"] < 0.82
 
 
 def test_song_facts(aligned):
@@ -53,6 +57,7 @@ def test_song_facts(aligned):
     assert 95 <= aligned["bpm"] <= 105
     assert abs(aligned["tuning_cents"]) <= 10
     assert aligned["coverage"] > 0.95
+    assert aligned["advice"] == [] and aligned["shift_check"]["best"] == 2
     assert aligned["beats"][0] == 0.0 and aligned["beats"][-1] == pytest.approx(aligned["duration"], abs=0.06)
 
 
@@ -90,7 +95,7 @@ def test_silence_is_no_chord(tmp_path):
         sf.write(tmp_path / "s" / f"{name}.wav", np.concatenate([y, pad]), SR)
     r = align(tmp_path / "s", "C G")
     assert r["chords"][-1]["chord"] == "N"
-    assert r["chords"][-1]["confidence"] is None
+    assert r["chords"][-1]["confidence"] is None and r["chords"][-1]["heard"] is None
 
 
 def test_a_silent_guitar_stem_falls_back_to_the_harmony(demo, tmp_path, recwarn):
@@ -129,3 +134,113 @@ def test_estimate_key_from_a_c_major_scale():
     chroma[0] += 1.0
     chroma[7] += 0.5
     assert estimate_key(chroma)["name"] == "C"
+
+
+def test_a_chart_file_and_a_chart_with_no_chords(demo, tmp_path):
+    r = align(demo["stems"], Path(demo["chart"]))
+    assert r["shift"] == 2 and chord_at(r, 1.0)["chord"] == "A"
+    (tmp_path / "lyrics.txt").write_text("only lyrics\nno chords\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no chord could be read"):
+        align(demo["stems"], Path(tmp_path / "lyrics.txt"))
+    # a file name given as text is read as a chart, which has no chords: the error says to pass a Path
+    with pytest.raises(ValueError, match="pass a Path"):
+        align(demo["stems"], str(tmp_path / "lyrics.txt"))
+
+
+def test_a_capo_left_out_is_noticed(demo):
+    # the chart's shapes are for capo 2; aligned as if there were no capo, another key fits better
+    r = align(demo["stems"], Path(demo["chart"]), capo=0)
+    assert r["shift"] == 0
+    assert r["shift_check"]["best"] == 2
+    assert r["shift_check"]["fit"] > r["shift_check"]["fit_as_placed"]
+    assert r["advice"] == ["the chart fits the audio better +2 semitones from where it was placed (capo 2?)"]
+
+
+def test_short_or_silent_audio_is_an_error(tmp_path):
+    (tmp_path / "s").mkdir()
+    sf.write(tmp_path / "s" / "guitar.wav", np.zeros(SR * 5), SR)
+    with pytest.raises(ValueError, match="silent"):
+        align(tmp_path / "s")
+    sf.write(tmp_path / "short.wav", 0.1 * np.sin(np.arange(SR) * 0.1), SR)
+    with pytest.raises(ValueError, match="at least 2 s"):
+        align(tmp_path / "short.wav")
+
+
+def test_drums_that_come_in_late_and_an_out_of_tune_band(tmp_path):
+    song = [("Intro", ["C", "Am"]), ("Verse", ["F", "G", "C", "Am", "F", "G"])]
+    w = write_demo(tmp_path, song, chart="[Intro]\nC Am\n[Verse]\nF G C Am F G\n", bpm=88, detune=35, drums_from=5.5)
+    r = align(w["stems"], Path(w["chart"]))
+    assert 25 <= r["tuning_cents"] <= 45
+    assert r["beats"][0] == 0.0
+    for x in w["truth"]:
+        g = chord_at(r, (x["start"] + x["end"]) / 2)
+        assert g["chord"] == x["chord"], (x, g)
+        assert abs(g["start"] - x["start"]) < 0.5 or x is w["truth"][0], (x, g)
+    assert r["doubts"] == []
+
+
+def test_chords_of_different_lengths_change_on_the_half_beat_grid(tmp_path):
+    song = [("Verse", ["G", "D", "Em", "C", "G", "D", "C"])]
+    w = write_demo(tmp_path, song, chart="G D Em C G D C\n", bpm=96, beats_per_chord=[4, 2, 2, 4, 4, 2, 6])
+    r = align(w["stems"], Path(w["chart"]))
+    for x in w["truth"]:
+        g = chord_at(r, (x["start"] + x["end"]) / 2)
+        assert g["chord"] == x["chord"], (x, g)
+        assert abs(g["start"] - x["start"]) < 0.4 or x is w["truth"][0], (x, g)
+
+
+def test_an_inversion_is_heard_as_its_chord_not_as_the_bass_note(tmp_path):
+    song = [("Verse", ["G", "G/B", "C", "D/F#", "Em", "C", "D", "G"])]
+    w = write_demo(tmp_path, song)
+    r = align(w["stems"])
+    for x in w["truth"]:
+        g = chord_at(r, (x["start"] + x["end"]) / 2)
+        assert g["chord"].split("/")[0] == x["chord"].split("/")[0], (x, g)
+    # with the chart, the inversions are right where they are written: no doubt
+    w2 = write_demo(tmp_path / "c", song, chart="G G/B C D/F# Em C D G\n")
+    assert align(w2["stems"], Path(w2["chart"]))["doubts"] == []
+
+
+def test_a_key_with_flats_is_written_with_flats(tmp_path):
+    song = [("Verse", ["Eb", "Bb", "Cm", "Ab"] * 2)]
+    w = write_demo(tmp_path, song, chart="Key: Eb\nEb Bb Cm Ab (2x)\n")
+    r = align(w["stems"], Path(w["chart"]))
+    assert r["key"]["name"] in ("Eb", "Cm")
+    assert {g["chord"] for g in r["chords"] if g["chord"] != "N"} == {"Eb", "Bb", "Cm", "Ab"}
+    r = align(w["stems"])
+    assert {"Eb", "Bb", "Ab"} <= {g["chord"] for g in r["chords"]}
+
+
+def test_the_newest_stem_wins_when_there_are_two(tmp_path):
+    import os
+
+    for i, ext in enumerate((".wav", ".mp3")):
+        f = tmp_path / f"guitar{ext}"
+        f.write_bytes(b"x")
+        os.utime(f, (1_000_000 + i, 1_000_000 + i))
+    assert find_stem(tmp_path, "guitar").suffix == ".mp3"
+    assert find_stem(tmp_path, "bass") is None
+
+
+def test_split_cuts_each_beat_in_equal_parts():
+    assert split(np.array([0.0, 1.0, 3.0]), 2).tolist() == [0.0, 0.5, 1.0, 2.0, 3.0]
+    assert split(np.array([0.0, 1.0]), 1).tolist() == [0.0, 1.0]
+
+
+def test_viterbi_does_not_leave_a_section_in_the_middle_for_a_cheap_match():
+    # section A = positions 0..3, section B starts at 4 with the chord the song plays at column 3
+    s = np.full((6, 6), 0.1)
+    for t, p in enumerate([0, 1, 2, 3, 3, 3]):
+        s[p, t] = 1.0
+    s[4, 2] = 1.3  # B's first chord fits the 3rd column a little better than A's 3rd position does
+    assert viterbi(s, [0, 4]).tolist()[:4] == [0, 1, 2, 3]
+
+
+def test_a_colored_chord_is_no_doubt_but_the_wrong_third_is(tmp_path):
+    song = [("Verse", ["E", "Asus2", "Bsus4", "Em", "A", "B"])]
+    w = write_demo(tmp_path, song, chart="E A B E A B\n")
+    r = align(w["stems"], Path(w["chart"]))
+    items = [d for s in r["doubts"] for d in s["items"]]
+    assert [(d["expected"], d["heard"]) for d in items] == [("E", "Em")]
+    assert items[0]["margin"] >= 0.1
+    assert [g["heard"] for g in r["chords"][1:3]] == ["Asus2", "Bsus4"]

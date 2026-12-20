@@ -11,8 +11,9 @@ NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"]
 PITCH = {
     "C": 0, "B#": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "Fb": 4, "F": 5, "E#": 5, "F#": 6,
     "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9, "A#": 10, "Bb": 10, "B": 11, "Cb": 11,
+    "H": 11,  # the B of German and Scandinavian charts (their own "B" is B flat, which cannot be told apart)
 }  # fmt: skip
-ROOT = r"[A-G](?:#|b)?"
+ROOT = r"(?:[A-G](?:#|b)?|H)"
 
 # (suffix pattern, intervals): the first that matches wins, so longer suffixes come first. Besides the usual
 # English spellings this reads the ones common in Latin American and European charts: 7M and 7+ for maj7,
@@ -92,16 +93,88 @@ def template(name: str) -> tuple[np.ndarray, int] | tuple[None, None]:
     v = np.zeros(12)
     for i, n in enumerate(c.notes):
         v[n] = 1.0 if i < 3 else 0.55  # an extension weighs less than the triad
-    v[c.root] += 0.25
+    # the lowest note sounds strongest (a guitar doubles it, and its overtones land on it): the root, or the
+    # slash bass of an inversion, which also keeps G/B (G B D, B loudest) from passing for Bm (B D F#)
+    v[c.bass] += 0.25
     return v / np.linalg.norm(v), c.bass
+
+
+SHARP_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
+# keys written with flats; every other key is written with sharps
+FLAT_KEYS = {"F", "Bb", "Eb", "Ab", "Db", "Gb", "Dm", "Gm", "Cm", "Fm", "Bbm", "Ebm"}
+
+
+def uses_flats(key: str | None) -> bool:
+    """Whether a key (as 'Eb' or 'Cm', any spelling) is written with flats."""
+    c = parse_chord(key) if key else None
+    if not c:
+        return False
+    minor = (c.notes[1] - c.root) % 12 == 3
+    return FLAT_NAMES[c.root] + ("m" if minor else "") in FLAT_KEYS
+
+
+def spell(name: str, flats: bool) -> str:
+    """The same chord with its root and slash bass written with flats or with sharps: spell('G#m/D#', True) == 'Abm/Eb'."""
+    s = str(name)
+    m = re.match(rf"^({ROOT})(.*)$", s)
+    if not m or m.group(1) not in PITCH:
+        return s
+    names = FLAT_NAMES if flats else SHARP_NAMES
+    rest = re.sub(rf"/({ROOT})", lambda b: "/" + names[PITCH[b.group(1)]] if b.group(1) in PITCH else b.group(0), m.group(2), count=1)
+    return names[PITCH[m.group(1)]] + rest
+
+
+def same_notes(a: str, b: str) -> bool:
+    """Whether two names sound the same chord, inversions aside: 'A7+' and 'Amaj7', 'D/F#' and 'D'."""
+    ca, cb = parse_chord(a), parse_chord(b)
+    return bool(ca and cb and set(ca.notes) == set(cb.notes))
+
+
+def variant_of(a: str, b: str) -> bool:
+    """Whether two chords are one chord played two ways: the same root and no clash of thirds, so E, Esus2, E6,
+    Emaj7 and E/G# are all variants of E, and E and Em are not. Inversions of the same notes count too."""
+    ca, cb = parse_chord(a), parse_chord(b)
+    if not (ca and cb):
+        return False
+    if set(ca.notes) == set(cb.notes):
+        return True
+    if ca.root != cb.root:
+        return False
+    ta, tb = _third(ca), _third(cb)
+    return ta is None or tb is None or ta == tb
+
+
+def _third(c: Chord) -> int | None:
+    found = {(n - c.root) % 12 for n in c.notes} & {3, 4}
+    return found.pop() if len(found) == 1 else None
+
+
+# qualities a chart chord is checked against besides the vocabulary: the same root with another quality
+VARIANTS = ("", "m", "7", "m7", "maj7", "sus2", "sus4", "dim", "aug", "6", "m6", "add9")
+
+
+def _penalty(name: str) -> float:
+    # a richer chord wins only by a margin: without it every major chord comes out as 7 or maj7, and a triad
+    # as its own inversion
+    c = parse_chord(name)
+    return (0.04 if len(c.notes) > 3 else 0.0) + (0.03 if c.bass != c.root else 0.0)
+
+
+def candidates(names: list[str]) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
+    """Templates, basses and penalties of a list of chord names (unreadable names are left out)."""
+    names = [n for n in dict.fromkeys(names) if parse_chord(n)]
+    vectors, basses = zip(*(template(n) for n in names), strict=True)
+    return names, np.array(vectors), np.array(basses), np.array([_penalty(n) for n in names])
 
 
 def _vocabulary() -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
     names = [r + q for r in NOTE_NAMES for q in ("", "m", "7", "m7", "maj7")]
-    vectors, basses = zip(*(template(n) for n in names), strict=True)
-    # a seventh wins only by a margin: without it every major chord comes out as 7 or maj7
-    penalty = np.array([0.04 if n.endswith("7") else 0.0 for n in names])
-    return names, np.array(vectors), np.array(basses), penalty
+    # first and second inversions of the triads: without them the bass of G/B makes it Bm
+    for i, r in enumerate(NOTE_NAMES):
+        for q, third in (("", 4), ("m", 3)):
+            names += [f"{r}{q}/{NOTE_NAMES[(i + third) % 12]}", f"{r}{q}/{NOTE_NAMES[(i + 7) % 12]}"]
+    return candidates(names)
 
 
 # What the aligner can name on its own, when there is no chart or to say what the audio sounds like instead.

@@ -1,9 +1,14 @@
-"""ai-playalong: separate, chart, align, demo."""
+"""ai-playalong: separate, chart, align, demo.
+
+Exit codes: 0 done, 1 a chart with no chords (`chart`), 2 an error (a message on stderr; AI_PLAYALONG_DEBUG=1
+shows the traceback).
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,14 +16,25 @@ from . import __version__
 
 
 def _clock(s: float) -> str:
-    return f"{int(s // 60)}:{s % 60:04.1f}"
+    tenths = int(round(s * 10))
+    return f"{tenths // 600}:{(tenths % 600) / 10:04.1f}"
+
+
+def _read_text(name: str) -> str:
+    """A chart file, or stdin for '-': UTF-8 (with or without a BOM), else Windows-1252, which most other charts are."""
+    data = sys.stdin.buffer.read() if name == "-" else Path(name).read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
 
 
 def _print_alignment(r: dict, out=None) -> None:
     out = out or sys.stdout
     key = r["key"]
     shift = f", chart moved {r['shift']:+d} semitones" if r["with_chart"] and r["shift"] else ""
-    print(f"key {key['name']} (correlation {key['correlation']}), {r['bpm']} BPM, tuning {r['tuning_cents']:+d} cents{shift}", file=out)
+    ambiguous = " or its relative" if key.get("ambiguous") and key["name"] else ""
+    print(f"key {key['name'] or '?'}{ambiguous}, {r['bpm']} BPM, tuning {r['tuning_cents']:+d} cents{shift}", file=out)
     width = max([len(g["chord"]) for g in r["chords"]] + [3])
     sections = max([len(g["section"] or "") for g in r["chords"]] + [0])
     doubtful = {d["index"] for s in r["doubts"] for d in s["items"]}
@@ -39,19 +55,26 @@ def _print_alignment(r: dict, out=None) -> None:
         for s in r["doubts"]:
             for d in s["items"]:
                 print(f"{_clock(d['start']):>7} {_clock(d['end']):>7}  {d['reason']}", file=out)
+    for a in r.get("advice", []):
+        print(f"\nnote: {a}", file=out)
 
 
 def main(argv: list[str] | None = None) -> int:
+    # chord names carry symbols (the degree sign, the triangle) that a Windows console code page cannot print
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(
         prog="ai-playalong", description="Separate a song, put its chart's chords on the timeline, flag the doubts."
     )
     ap.add_argument("--version", action="version", version=f"ai-playalong {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    a = sub.add_parser("separate", help="split a song into stems with Demucs (needs ai-playalong[separate])")
+    a = sub.add_parser("separate", help="split a song into stems with Demucs (needs ai-playalong[separate] and ffmpeg)")
     a.add_argument("audio")
     a.add_argument("out_dir")
     a.add_argument("--wav", action="store_true", help="write WAV instead of MP3")
+    a.add_argument("--timeout", type=float, help="give up after this many seconds")
 
     c = sub.add_parser("chart", help="read a chord chart (a text file, or - for stdin) and print what was understood")
     c.add_argument("file")
@@ -59,9 +82,9 @@ def main(argv: list[str] | None = None) -> int:
 
     b = sub.add_parser("align", help="put a chart's chords on the song's timeline")
     b.add_argument("source", help="a folder of stems (guitar required) or one audio file")
-    b.add_argument("--chart", help="the chart as a text file; without it the chords are detected from the audio")
+    b.add_argument("--chart", help="the chart as a text file, or - for stdin; without it the chords are detected from the audio")
     b.add_argument("--capo", type=int, help="the capo the chart's shapes assume (default: the chart's own Capo line)")
-    b.add_argument("--transpose", type=int, default=0, help="semitones more, e.g. -1 for a guitar tuned a half step down")
+    b.add_argument("--transpose", type=int, default=0, help="semitones added to the capo, e.g. -1 for a guitar tuned a half step down")
     b.add_argument("--json", action="store_true")
 
     d = sub.add_parser("demo", help="write a synthesized song (stems, mix, chart) to try align on")
@@ -72,29 +95,36 @@ def main(argv: list[str] | None = None) -> int:
         if o.cmd == "separate":
             from .separation import separate
 
-            stems = separate(o.audio, o.out_dir, mp3=not o.wav)
+            stems = separate(o.audio, o.out_dir, mp3=not o.wav, timeout=o.timeout, progress=sys.stderr.isatty())
             for name, s in stems.items():
                 print(f"{name:<7} {s['db']:>6.1f} dB  {s['path']}")
             return 0
         if o.cmd == "chart":
             from .chart import read_chart
 
-            text = sys.stdin.read() if o.file == "-" else Path(o.file).read_text(encoding="utf-8")
-            chart = read_chart(text)
+            chart = read_chart(_read_text(o.file))
             if o.json:
                 print(json.dumps(chart.to_dict(), ensure_ascii=False, indent=2))
             else:
-                print(f"key {chart.key or '?'}, capo {chart.capo if chart.capo is not None else '-'}")
+                tuning = f", tuning {chart.tuning}" if chart.tuning else ""
+                print(f"key {chart.key or '?'}, capo {chart.capo if chart.capo is not None else '-'}{tuning}")
                 for s in chart.sections:
                     print(f"{s.name}: {' '.join(s.chords)}")
-            return 0 if chart.sections else 1
+                for note in chart.notes:
+                    print(f"(not read as chords: {note})")
+            if not chart.sections:
+                print("ai-playalong: no chord lines found in the chart", file=sys.stderr)
+                return 1
+            return 0
         if o.cmd == "align":
             from .aligner import align
 
-            chart = Path(o.chart).read_text(encoding="utf-8") if o.chart else None
+            if not o.chart and (o.capo is not None or o.transpose):
+                raise ValueError("--capo and --transpose move a chart's chords: they need --chart")
+            chart = _read_text(o.chart) if o.chart else None
             r = align(o.source, chart, capo=o.capo, transpose_by=o.transpose)
             if o.json:
-                print(json.dumps(r, ensure_ascii=False))
+                print(json.dumps(r, ensure_ascii=False, allow_nan=False))
             else:
                 _print_alignment(r)
             return 0
@@ -104,8 +134,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {w['stems']}, {w['song']} and {w['chart']}")
         print(f"next: ai-playalong align {w['stems']} --chart {w['chart']}")
         return 0
-    except (FileNotFoundError, RuntimeError) as e:
-        print(f"ai-playalong: {e}", file=sys.stderr)
+    except KeyboardInterrupt:
+        print("ai-playalong: interrupted", file=sys.stderr)
+        return 130
+    except Exception as e:  # noqa: BLE001 - a command line tool answers with a message, not a traceback
+        if os.environ.get("AI_PLAYALONG_DEBUG"):
+            raise
+        detail = str(e) or type(e).__name__
+        known = isinstance(e, (OSError, ValueError, RuntimeError))
+        print(f"ai-playalong: {detail}" if known else f"ai-playalong: {type(e).__name__}: {detail}", file=sys.stderr)
         return 2
 
 

@@ -49,6 +49,58 @@ def test_align_json_without_a_chart(demo, capsys):
 def test_errors_exit_2(tmp_path, capsys, monkeypatch):
     assert main(["align", str(tmp_path / "missing")]) == 2
     assert "no such file" in capsys.readouterr().err
-    monkeypatch.setattr(separation.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(separation, "_demucs_installed", lambda: False)
     assert main(["separate", str(tmp_path / "a.mp3"), str(tmp_path / "out")]) == 2
     assert "ai-playalong[separate]" in capsys.readouterr().err
+
+
+def test_an_unexpected_error_is_one_line_unless_debugging(tmp_path, capsys, monkeypatch):
+    from ai_playalong import aligner
+
+    def boom(*a, **k):
+        raise KeyError("x")
+
+    monkeypatch.setattr(aligner, "align", boom)
+    assert main(["align", str(tmp_path)]) == 2
+    assert capsys.readouterr().err.strip() == "ai-playalong: KeyError: 'x'"
+    monkeypatch.setenv("AI_PLAYALONG_DEBUG", "1")
+    with pytest.raises(KeyError):
+        main(["align", str(tmp_path)])
+
+
+def test_capo_without_a_chart_is_an_error(demo, capsys):
+    assert main(["align", demo["stems"], "--capo", "2"]) == 2
+    assert "need --chart" in capsys.readouterr().err
+
+
+def test_chart_shows_what_it_did_not_read_as_chords(tmp_path, capsys):
+    f = tmp_path / "chart.txt"
+    f.write_bytes("Tuning: Eb Ab Db Gb Bb Eb\nTempo: 92\n[Br\u00fccke]\nG D\n".encode("cp1252"))
+    assert main(["chart", str(f)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "key ?, capo -, tuning Eb Ab Db Gb Bb Eb",
+        "Br\u00fccke: G D",
+        "(not read as chords: Tempo: 92)",
+    ]
+
+
+def test_chart_from_stdin(monkeypatch, capsys):
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO("\ufeffG  C\n".encode())))
+    assert main(["chart", "-"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "Part 1: G C"
+
+
+def test_the_capo_left_out_is_a_note(demo, capsys):
+    assert main(["align", demo["stems"], "--chart", demo["chart"], "--capo", "0"]) == 0
+    assert (
+        capsys.readouterr().out.rstrip().endswith("note: the chart fits the audio better +2 semitones from where it was placed (capo 2?)")
+    )
+
+
+@pytest.mark.parametrize(("s", "clock"), [(0, "0:00.0"), (59.96, "1:00.0"), (61.23, "1:01.2"), (600, "10:00.0")])
+def test_clock(s, clock):
+    from ai_playalong.cli import _clock
+
+    assert _clock(s) == clock

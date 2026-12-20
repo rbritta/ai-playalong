@@ -1,0 +1,27 @@
+name: A chart it misreads
+description: "`ai-playalong chart` understood a chord chart differently from how it is played."
+labels: [chart]
+body:
+  - type: textarea
+    id: excerpt
+    attributes:
+      label: The part of the chart
+      description: Only the few lines it misreads (a short excerpt, not the whole chart), as plain text.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What it read
+      description: The output of `ai-playalong chart <file>`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What a player would play
+      description: The sections and chords in order, as you read the chart.
+    validations:
+      required: true

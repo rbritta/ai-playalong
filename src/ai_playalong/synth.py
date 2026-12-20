@@ -41,35 +41,53 @@ def _note(midi: float, n: int, decay: float) -> np.ndarray:
     return y * np.exp(-decay * t)
 
 
-def render(song: list[tuple[str, list[str]]], bpm: float = 100.0, beats_per_chord: int = 4, seed: int = 0) -> tuple[dict, list[dict]]:
-    """The stems {'guitar', 'bass', 'drums'} as arrays at SR, and the truth: [{'start', 'end', 'chord', 'section'}]."""
+def render(
+    song: list[tuple[str, list[str]]],
+    bpm: float = 100.0,
+    beats_per_chord: int | list[int] = 4,
+    seed: int = 0,
+    detune: float = 0.0,
+    drums_from: float = 0.0,
+) -> tuple[dict, list[dict]]:
+    """The stems {'guitar', 'bass', 'drums'} as arrays at SR, and the truth: [{'start', 'end', 'chord', 'section'}].
+
+    beats_per_chord: one number for every chord, or one per chord. detune: cents off A440 for the guitar and the
+    bass (a band tuned by ear). drums_from: the drums come in at this second (an intro without drums). A slash
+    chord's bass plays its slash note (G/B puts B in the bass)."""
     beat = 60.0 / bpm
     chords = [(sec, c) for sec, cs in song for c in cs]
-    n = int((len(chords) * beats_per_chord * beat + 1.0) * SR)
+    lengths = [beats_per_chord] * len(chords) if isinstance(beats_per_chord, int) else list(beats_per_chord)
+    if len(lengths) != len(chords):
+        raise ValueError("beats_per_chord needs one number per chord")
+    n = int((sum(lengths) * beat + 1.0) * SR)
     guitar, bass, drums = np.zeros(n), np.zeros(n), np.zeros(n)
     rng = np.random.default_rng(seed)
     truth = []
     nb = int(beat * SR)
-    for k, (sec, name) in enumerate(chords):
+    shift = detune / 100
+    start = 0.0
+    for (sec, name), length in zip(chords, lengths, strict=True):
         c = parse_chord(name)
-        start = k * beats_per_chord * beat
-        truth.append({"start": round(start, 3), "end": round(start + beats_per_chord * beat, 3), "chord": name, "section": sec})
-        # a strummed voicing: the root low, the chord tones between G3 and F#4
-        voicing = [40 + (c.root - 4) % 12] + [55 + (p - 7) % 12 for p in c.notes]
-        for b in range(beats_per_chord):
+        truth.append({"start": round(start, 3), "end": round(start + length * beat, 3), "chord": name, "section": sec})
+        # a strummed voicing: the bass note low, the chord tones between G3 and F#4
+        voicing = [40 + (c.bass - 4) % 12] + [55 + (p - 7) % 12 for p in c.notes]
+        for b in range(length):
             at = int((start + b * beat) * SR)
             for j, m in enumerate(voicing):
                 o = at + int(j * 0.012 * SR)
-                seg = _note(m, min(nb, n - o), 2.5)
+                seg = _note(m + shift, min(nb, n - o), 2.5)
                 guitar[o : o + len(seg)] += seg * (0.8 if j == 0 else 0.5)
-            seg = _note(28 + (c.root - 4) % 12, min(nb, n - at), 1.5)
+            seg = _note(28 + (c.bass - 4) % 12 + shift, min(nb, n - at), 1.5)
             bass[at : at + len(seg)] += seg
+            if start + b * beat < drums_from - 1e-6:
+                continue
             # a kick on every beat, a snare on 2 and 4
             kick = _note(33, min(int(0.15 * SR), n - at), 25.0)
             drums[at : at + len(kick)] += kick
             if b % 2 == 1:
                 snare = rng.standard_normal(min(int(0.12 * SR), n - at)) * np.exp(-30 * np.arange(min(int(0.12 * SR), n - at)) / SR)
                 drums[at : at + len(snare)] += 0.6 * snare
+        start += length * beat
     stems = {k: v / (np.abs(v).max() + 1e-9) * 0.5 for k, v in (("guitar", guitar), ("bass", bass), ("drums", drums))}
     return stems, truth
 

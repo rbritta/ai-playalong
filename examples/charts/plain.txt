@@ -1,0 +1,36 @@
+Made-up song (a chart as chord sites write it)
+Key: D
+Capo 2
+Tuning: E A D G B E
+
+[Intro]
+C  G/B  Am  G  (2x)
+
+[Verse]
+C              G/B
+words of the first line
+Am             F
+and the second line here
+C              G/B
+words of the third line
+F    G         C
+the end of the verse
+
+Chorus (2x):
+F    G    Em   Am
+la la la, la la la
+F    G    C
+la la la
+
+Solo:
+e|-----0---1---3---|
+B|---1---1---1-----|
+| C / / / | G / / / | Am / / / | % |
+
+[Verse]
+C              G/B
+the verse again with new words
+Am             F
+and more words for it
+F    G         C
+the end

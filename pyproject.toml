@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "rbritta" }]
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26", "librosa>=0.10.2", "soundfile>=0.12"]
+dependencies = ["numpy>=1.26", "librosa>=0.10.2.post1", "soundfile>=0.12"]
 keywords = ["guitar", "chords", "chord-chart", "play-along", "music-information-retrieval", "source-separation", "demucs", "alignment"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -41,6 +41,9 @@ Issues = "https://github.com/rbritta/ai-playalong/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+ai_playalong = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

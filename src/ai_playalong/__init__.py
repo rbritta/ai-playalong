@@ -1,10 +1,22 @@
 """ai-playalong: separate a song, put its chord chart on the timeline, and flag where the chart and the audio disagree."""
 
 from .aligner import align
-from .chart import Chart, Section, read_chart
+from .chart import Chart, Section, Slot, read_chart
 from .chords import Chord, parse_chord, transpose
 from .separation import SeparationError, separate
 
 __version__ = "0.1.0"
 
-__all__ = ["Chart", "Chord", "Section", "SeparationError", "align", "parse_chord", "read_chart", "separate", "transpose", "__version__"]
+__all__ = [
+    "Chart",
+    "Chord",
+    "Section",
+    "SeparationError",
+    "Slot",
+    "align",
+    "parse_chord",
+    "read_chart",
+    "separate",
+    "transpose",
+    "__version__",
+]

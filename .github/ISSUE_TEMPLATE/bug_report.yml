@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work the way the README says it does.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please search the open issues first. A security problem goes through [SECURITY.md](https://github.com/rbritta/ai-playalong/blob/main/SECURITY.md), not here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The ai-playalong version (`ai-playalong --version`) or commit.
+      placeholder: 0.1.0 or a commit hash
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The command or code, and the output (`--json` helps). Do not attach copyrighted recordings or charts; name the song and the chart's source instead, or reproduce it with `ai_playalong.synth`.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Python version, OS, and whether Demucs ran on a GPU or a CPU.
+      placeholder: Python 3.13, Ubuntu 24.04, Demucs 4.0.1 on CPU
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Logs or the part of the chart that was misread. Remove personal data first.
