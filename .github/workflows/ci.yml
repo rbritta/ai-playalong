@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # the release workflow runs this whole file first, and publishes only if every job passes
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      # ruff is CI tooling, not a dependency; its version is pinned so a new release cannot fail a push that changed nothing
+      - run: python -m pip install ruff==0.17.7
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the publication guard reads every commit message
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the package with its test tools (not Demucs)
+        run: python -m pip install ".[dev]"
+      - name: The installed command runs
+        run: ai-playalong --version
+      # the songs are synthesized and Demucs is a fake subprocess: nothing is downloaded or separated
+      - name: Tests, with coverage of lines and branches (fails under 90%)
+        run: python -m pytest --cov=ai_playalong --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=90
+      - name: Publication guard (English only, no personal data)
+        run: python scripts/check_public.py
+      - name: The README's demo runs
+        run: |
+          ai-playalong demo demo
+          ai-playalong align demo/stems --chart demo/chart.txt
