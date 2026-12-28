@@ -47,7 +47,7 @@ python benchmarks/guitarset.py --data data/guitarset --split calibration --out c
 python benchmarks/report.py calibration.json
 ```
 
-A split is about 2,300 alignments, some 20 minutes on 8 cores. By default it uses up to 8 processes, one thread each, at a lowered priority, so the machine stays usable meanwhile. `--runs detect,chart` runs only some parts and `--limit 5` only the first excerpts.
+A split is about 2,300 alignments, some three minutes on 8 cores. It uses up to 8 processes at a lowered priority, so the machine stays usable meanwhile, and one thread in each: sums split between threads round differently, and a doubt that sits right on its margin then comes and goes from one machine to another. `--runs detect,chart` runs only some parts and `--limit 5` only the first excerpts.
 
 madmom needs an environment of its own (Python 3.9, numpy under 1.24, a C compiler). There, `python benchmarks/madmom_chords.py --data data/guitarset --out data/guitarset/madmom` writes what it hears, and `--madmom data/guitarset/madmom` adds it to the run above. Without it, the madmom rows are left out.
 
@@ -93,7 +93,7 @@ Split `test`: players 03, 04, 05, 90 excerpts, 45.7 minutes.
 
 | | recall | recall, right chord named | precision | doubts |
 |---|---|---|---|---|
-| ai-playalong | 0.405 (0.357 to 0.455) | 0.348 (0.297 to 0.399) | 0.325 (0.262 to 0.408) | 1690 |
+| ai-playalong | 0.405 (0.357 to 0.455) | 0.348 (0.297 to 0.399) | 0.325 (0.262 to 0.408) | 1691 |
 | madmom against the DTW-aligned chart | 0.924 (0.899 to 0.945) | 0.767 (0.712 to 0.813) | 0.241 (0.199 to 0.297) | 3857 |
 
 ### The calibration split
@@ -132,7 +132,7 @@ Split `calibration`: players 00, 01, 02, 90 excerpts, 45.7 minutes.
 
 | | recall | recall, right chord named | precision | doubts |
 |---|---|---|---|---|
-| ai-playalong | 0.534 (0.483 to 0.588) | 0.452 (0.405 to 0.504) | 0.530 (0.440 to 0.622) | 1299 |
+| ai-playalong | 0.534 (0.483 to 0.588) | 0.452 (0.405 to 0.504) | 0.529 (0.440 to 0.621) | 1300 |
 | madmom against the DTW-aligned chart | 0.981 (0.970 to 0.991) | 0.853 (0.818 to 0.884) | 0.313 (0.273 to 0.366) | 3200 |
 
 ### Reading them

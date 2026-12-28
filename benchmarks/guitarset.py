@@ -444,11 +444,21 @@ def _source_state() -> dict:
     return state
 
 
-def be_gentle() -> None:
-    """One thread per process and a lowered priority (the worker processes inherit both), so a run that takes many
-    minutes on several cores leaves the machine usable."""
+def one_thread() -> None:
+    """One thread for the linear algebra, in this process and in the workers it starts. A sum rounds differently
+    when it is split between threads, and a doubt that sits right on its margin then comes and goes: with one
+    thread the same code gives the same numbers on any machine. It also keeps eight processes on eight cores."""
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS"):
-        os.environ.setdefault(var, "1")
+        os.environ[var] = "1"
+    try:
+        import threadpoolctl
+    except ImportError:  # the variables above cover the workers; this process had already loaded its libraries
+        return
+    threadpoolctl.threadpool_limits(1)
+
+
+def be_gentle() -> None:
+    """A lowered priority (the worker processes inherit it), so a run on several cores leaves the machine usable."""
     try:
         if sys.platform == "win32":
             import ctypes
@@ -481,11 +491,11 @@ def main(argv: list[str] | None = None) -> int:
     started = time.time()
     jobs = [(e, str(args.madmom) if args.madmom else None, runs) for e in excerpts]
     rows = []
-    if args.jobs > 1:
-        be_gentle()
+    one_thread()
     if args.jobs <= 1:
         results = map(_measure, jobs)
     else:
+        be_gentle()
         pool = ProcessPoolExecutor(max_workers=args.jobs)
         results = pool.map(_measure, jobs)
     for row in results:
@@ -506,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
         "results": summarise(rows),
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    args.out.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8", newline="\n")
     if args.detail:
         args.detail.parent.mkdir(parents=True, exist_ok=True)
         args.detail.write_text(json.dumps(rows) + "\n", encoding="utf-8")

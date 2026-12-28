@@ -200,7 +200,7 @@
    "excerpts": 90,
    "ai-playalong": {
     "wrong_chords": 1020,
-    "doubts": 1299,
+    "doubts": 1300,
     "recall": {
      "value": 0.534,
      "low": 0.483,
@@ -212,9 +212,9 @@
      "high": 0.504
     },
     "precision": {
-     "value": 0.53,
+     "value": 0.529,
      "low": 0.44,
-     "high": 0.622
+     "high": 0.621
     }
    },
    "dtw+madmom": {
