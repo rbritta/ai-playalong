@@ -1,0 +1,121 @@
+{
+ "benchmark": "GuitarSet, comping excerpts, mono microphone",
+ "protocol": 1,
+ "split": "calibration",
+ "condition": "distortion",
+ "players": [
+  "00",
+  "01",
+  "02"
+ ],
+ "excerpts": 90,
+ "minutes": 45.7,
+ "ai-playalong": {
+  "version": "0.1.0",
+  "sources_sha256": "6056e65381913d01",
+  "commit": "1fdbed9",
+  "uncommitted_changes": false
+ },
+ "with": {
+  "numpy": "2.5.5",
+  "librosa": "1.1.0",
+  "mir_eval": "0.8.2"
+ },
+ "results": {
+  "detect": {
+   "excerpts": 0
+  },
+  "chart": {
+   "excerpts": 90,
+   "ai-playalong": {
+    "majmin": {
+     "value": 0.88,
+     "low": 0.846,
+     "high": 0.908
+    },
+    "root": {
+     "value": 0.879,
+     "low": 0.847,
+     "high": 0.903
+    },
+    "edge_ms": {
+     "median": 169,
+     "p90": 813,
+     "within_100": 0.383,
+     "changes": 990
+    },
+    "false_doubts": {
+     "per_minute": 0.79,
+     "as_played": 0.389,
+     "share_of_time": 0.014,
+     "excerpts_with_none": 0.767
+    }
+   },
+   "dtw": {
+    "majmin": {
+     "value": 0.933,
+     "low": 0.922,
+     "high": 0.943
+    },
+    "root": {
+     "value": 0.933,
+     "low": 0.922,
+     "high": 0.942
+    },
+    "edge_ms": {
+     "median": 119,
+     "p90": 381,
+     "within_100": 0.468,
+     "changes": 990
+    }
+   }
+  },
+  "once": {
+   "excerpts": 0
+  },
+  "third": {
+   "excerpts": 90,
+   "ai-playalong": {
+    "wrong_chords": 1020,
+    "doubts": 888,
+    "recall": {
+     "value": 0.369,
+     "low": 0.316,
+     "high": 0.423
+    },
+    "recall_named": {
+     "value": 0.357,
+     "low": 0.304,
+     "high": 0.404
+    },
+    "precision": {
+     "value": 0.477,
+     "low": 0.388,
+     "high": 0.605
+    }
+   }
+  },
+  "relative": {
+   "excerpts": 90,
+   "ai-playalong": {
+    "wrong_chords": 1020,
+    "doubts": 1148,
+    "recall": {
+     "value": 0.512,
+     "low": 0.464,
+     "high": 0.564
+    },
+    "recall_named": {
+     "value": 0.445,
+     "low": 0.393,
+     "high": 0.496
+    },
+    "precision": {
+     "value": 0.564,
+     "low": 0.482,
+     "high": 0.667
+    }
+   }
+  }
+ }
+}

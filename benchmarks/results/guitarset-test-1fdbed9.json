@@ -1,0 +1,245 @@
+{
+ "benchmark": "GuitarSet, comping excerpts, mono microphone",
+ "protocol": 1,
+ "split": "test",
+ "condition": "clean",
+ "players": [
+  "03",
+  "04",
+  "05"
+ ],
+ "excerpts": 90,
+ "minutes": 45.7,
+ "ai-playalong": {
+  "version": "0.1.0",
+  "sources_sha256": "6056e65381913d01",
+  "commit": "1fdbed9",
+  "uncommitted_changes": false
+ },
+ "with": {
+  "numpy": "2.5.5",
+  "librosa": "1.1.0",
+  "mir_eval": "0.8.2"
+ },
+ "results": {
+  "detect": {
+   "excerpts": 90,
+   "ai-playalong": {
+    "majmin": {
+     "value": 0.62,
+     "low": 0.553,
+     "high": 0.678
+    },
+    "root": {
+     "value": 0.65,
+     "low": 0.583,
+     "high": 0.711
+    },
+    "edge_ms": {
+     "median": 203,
+     "p90": 1408,
+     "within_100": 0.309,
+     "changes": 990
+    }
+   },
+   "madmom_cnn": {
+    "majmin": {
+     "value": 0.721,
+     "low": 0.669,
+     "high": 0.771
+    },
+    "root": {
+     "value": 0.737,
+     "low": 0.681,
+     "high": 0.788
+    },
+    "edge_ms": {
+     "median": 133,
+     "p90": 500,
+     "within_100": 0.38,
+     "changes": 990
+    }
+   },
+   "madmom_deep_chroma": {
+    "majmin": {
+     "value": 0.698,
+     "low": 0.639,
+     "high": 0.755
+    },
+    "root": {
+     "value": 0.711,
+     "low": 0.655,
+     "high": 0.763
+    },
+    "edge_ms": {
+     "median": 134,
+     "p90": 516,
+     "within_100": 0.402,
+     "changes": 990
+    }
+   }
+  },
+  "chart": {
+   "excerpts": 90,
+   "ai-playalong": {
+    "majmin": {
+     "value": 0.762,
+     "low": 0.708,
+     "high": 0.816
+    },
+    "root": {
+     "value": 0.765,
+     "low": 0.711,
+     "high": 0.813
+    },
+    "edge_ms": {
+     "median": 212,
+     "p90": 2038,
+     "within_100": 0.279,
+     "changes": 990
+    },
+    "false_doubts": {
+     "per_minute": 1.77,
+     "as_played": 0.074,
+     "share_of_time": 0.033,
+     "excerpts_with_none": 0.578
+    }
+   },
+   "dtw": {
+    "majmin": {
+     "value": 0.879,
+     "low": 0.853,
+     "high": 0.9
+    },
+    "root": {
+     "value": 0.879,
+     "low": 0.853,
+     "high": 0.901
+    },
+    "edge_ms": {
+     "median": 170,
+     "p90": 580,
+     "within_100": 0.362,
+     "changes": 990
+    }
+   },
+   "dtw+madmom": {
+    "false_doubts": {
+     "per_minute": 5.58,
+     "as_played": 0.078,
+     "share_of_time": 0.227,
+     "excerpts_with_none": 0.356
+    }
+   }
+  },
+  "once": {
+   "excerpts": 60,
+   "ai-playalong": {
+    "majmin": {
+     "value": 0.742,
+     "low": 0.668,
+     "high": 0.805
+    },
+    "root": {
+     "value": 0.747,
+     "low": 0.677,
+     "high": 0.81
+    },
+    "edge_ms": {
+     "median": 210,
+     "p90": 1792,
+     "within_100": 0.281,
+     "changes": 840
+    },
+    "false_doubts": {
+     "per_minute": 1.65,
+     "as_played": 0.167,
+     "share_of_time": 0.025,
+     "excerpts_with_none": 0.583
+    }
+   }
+  },
+  "third": {
+   "excerpts": 90,
+   "ai-playalong": {
+    "wrong_chords": 1020,
+    "doubts": 1439,
+    "recall": {
+     "value": 0.464,
+     "low": 0.411,
+     "high": 0.521
+    },
+    "recall_named": {
+     "value": 0.403,
+     "low": 0.346,
+     "high": 0.465
+    },
+    "precision": {
+     "value": 0.379,
+     "low": 0.308,
+     "high": 0.471
+    }
+   },
+   "dtw+madmom": {
+    "wrong_chords": 1020,
+    "doubts": 3895,
+    "recall": {
+     "value": 0.958,
+     "low": 0.941,
+     "high": 0.973
+    },
+    "recall_named": {
+     "value": 0.768,
+     "low": 0.716,
+     "high": 0.815
+    },
+    "precision": {
+     "value": 0.247,
+     "low": 0.209,
+     "high": 0.298
+    }
+   }
+  },
+  "relative": {
+   "excerpts": 90,
+   "ai-playalong": {
+    "wrong_chords": 1020,
+    "doubts": 1448,
+    "recall": {
+     "value": 0.385,
+     "low": 0.338,
+     "high": 0.438
+    },
+    "recall_named": {
+     "value": 0.335,
+     "low": 0.286,
+     "high": 0.385
+    },
+    "precision": {
+     "value": 0.362,
+     "low": 0.287,
+     "high": 0.456
+    }
+   },
+   "dtw+madmom": {
+    "wrong_chords": 1020,
+    "doubts": 3857,
+    "recall": {
+     "value": 0.924,
+     "low": 0.899,
+     "high": 0.945
+    },
+    "recall_named": {
+     "value": 0.767,
+     "low": 0.712,
+     "high": 0.813
+    },
+    "precision": {
+     "value": 0.241,
+     "low": 0.199,
+     "high": 0.297
+    }
+   }
+  }
+ }
+}
