@@ -160,6 +160,36 @@ def test_the_whole_benchmark_runs_on_a_tiny_set(tiny_guitarset, tmp_path):
     assert len(json.loads(detail.read_text(encoding="utf-8"))) == 1
 
 
+def test_a_doubt_the_transcription_bears_out():
+    played = [(0.0, 2.0, "A:min/1"), (2.0, 4.0, "D:7")]
+    # the first doubt hears what was played for most of its length, the second does not, the third only its root
+    assert gs.as_played([(0.0, 2.2, "A:min"), (1.5, 2.3, "D:maj"), (2.0, 4.0, "D:min")], played) == 1
+    assert gs.as_played([(0.0, 2.0, "A:min")], []) == 0
+
+
+def test_the_benchmark_through_noise_and_the_report(tiny_guitarset, tmp_path):
+    import report
+
+    out = {}
+    for condition in ("clean", "noise"):
+        out[condition] = tmp_path / f"{condition}.json"
+        args = ["--data", str(tiny_guitarset), "--split", "test", "--out", str(out[condition]), "--jobs", "1"]
+        assert gs.main([*args, "--runs", "chart,third,relative", "--condition", condition]) == 0
+    clean, noise = (json.loads(out[c].read_text(encoding="utf-8")) for c in ("clean", "noise"))
+    assert (clean["condition"], noise["condition"]) == ("clean", "noise")
+    assert noise["results"]["chart"]["ai-playalong"]["majmin"]["value"] > 0.9
+    assert noise["results"]["detect"] == {"excerpts": 0}  # only the parts asked for
+    # a right chart on a clean synthesized song: no doubt, so no share of them to bear out
+    assert clean["results"]["chart"]["ai-playalong"]["false_doubts"]["as_played"] is None
+    # the audio was made worse: the wrong thirds are harder to find, or as hard
+    assert noise["results"]["third"]["ai-playalong"]["recall"]["value"] <= clean["results"]["third"]["ai-playalong"]["recall"]["value"]
+    # two summaries of one version: the second is named by where its code is
+    table = report.report([clean, noise])
+    assert f"| ai-playalong {clean['ai-playalong']['version']} |" in table and "| ai-playalong at " in table
+    lines = report.conditions([clean, noise]).splitlines()
+    assert [x.split("|")[1].strip() for x in lines[2:]] == ["clean", "noise"]
+
+
 def test_no_data_is_an_error_not_an_empty_result(tmp_path, capsys):
     assert gs.main(["--data", str(tmp_path), "--split", "test", "--out", str(tmp_path / "x.json")]) == 2
     assert "no comping excerpt" in capsys.readouterr().err

@@ -100,25 +100,25 @@ The same fields are declared as types in [`ai_playalong.result`](src/ai_playalon
 2. **A chroma per half beat** from guitar, piano and other (constant-Q, 36 bins per octave, at the tuning measured on the guitar), and the lowest notes from the bass stem. Vocals are left out: a melody is not a chord.
 3. **A template per chord**: the triad at weight 1, extensions at 0.55, and the lowest note (the root, or the bass of a slash chord) a quarter more. A chord's fit is the cosine with its template, plus 0.18 when its bass note sounds in the bass stem.
 4. **A Viterbi pass over the chart's positions.** Each chart chord lasts at least a beat. Then it stays for free, moves to the next for 0.12, or skips one for 0.9. From the last chord of a section it may go to the start of any section for 0.6 (the repeats charts leave out), and from the end of a chart line to the start of any line for 1.2 (a tag, a repeat the recording skips, a song that starts mid-section). Leaving a section anywhere else costs 3.0, so a wrong chord is not explained away by another section that starts with the right one.
-5. **Doubts.** Over each stretch, the chart's chord is compared with 108 chords (12 roots: major, minor, 7, m7, maj7, and the triads' two inversions) and with the chart chord's root in twelve qualities (sus2, sus4, 6, add9, dim, aug and the rest). Sevenths and inversions start 0.04 and 0.03 behind, so they win only when they fit clearly better. If the best is not a variant of the chart's chord and fits at least 0.1 better, the stretch is a doubt. Otherwise, a run of at least four beats inside it where some other chord fits 0.3 better is the doubt, with the run's own start and end: a chord the chart leaves out, swallowed by its neighbour.
+5. **Doubts.** Over each stretch, the chart's chord is compared with 108 chords (12 roots: major, minor, 7, m7, maj7, and the triads' two inversions) and with the chart chord's root in twelve qualities (sus2, sus4, 6, add9, dim, aug and the rest). Sevenths and inversions start 0.04 and 0.03 behind, so they win only when they fit clearly better. If the best is not a variant of the chart's chord, fits at least 0.1 better, and still fits 0.05 better on a second chroma made from the square root of the spectrum (where one loud note cannot carry a chord alone), the stretch is a doubt. Otherwise the chord is set against itself with its other third (Am against A) on that second chroma, where a strummed chord's quiet third shows, and 0.04 better is a doubt. Otherwise, a run of at least four beats inside it where some other chord fits 0.3 better is the doubt, with the run's own start and end: a chord the chart leaves out, swallowed by its neighbour.
 6. **The other keys.** The same pass runs with the chart moved by -5 to +6 semitones; when one fits 0.05 better on average, `advice` says so.
 7. **Without a chart**, the 108 chords are smoothed by a Viterbi pass that prefers to stay, and a chord whose clarity is under 0.25 is a doubt.
 
 ## How well it does
 
-Measured on [GuitarSet](https://zenodo.org/records/3371780) (Xi et al., ISMIR 2018, CC BY 4.0): 180 comping excerpts by six guitarists, each with its lead sheet's chords on the timeline. The lead sheet is the chart and the reference. Players 00 to 02 are a calibration set and players 03 to 05 the test set, 90 excerpts and 46 minutes each. These are the test set's numbers for version 0.1.0, whose weights were set before it ever saw this data:
+Measured on [GuitarSet](https://zenodo.org/records/3371780) (Xi et al., ISMIR 2018, CC BY 4.0): 180 comping excerpts by six guitarists, each with its lead sheet's chords on the timeline. The lead sheet is the chart and the reference. Players 00 to 02 are a calibration set and players 03 to 05 the test set, 90 excerpts and 46 minutes each. These are the test set's numbers: for version 0.1.0, whose weights were set before it ever saw this data, and for the code as it is now, with the doubts tuned on the calibration set.
 
-| On the test set | ai-playalong 0.1.0 | Baseline |
-|---|---|---|
-| Chords detected with no chart (`majmin`) | 0.62 | 0.72, madmom's CNN chord recogniser |
-| The lead sheet as the chart, every chord written (`majmin`) | 0.76 | 0.88, plain DTW |
-| The lead sheet written once, the phrase played twice (`majmin`) | 0.74 | none: DTW cannot go back |
-| A chord change, median distance from the lead sheet's | 212 ms | 170 ms, plain DTW |
-| Doubts raised on a chart that is right | 2.1 a minute | |
-| A wrong third (A for Am): found, and doubts that are on it | 30%, 26% | 96%, 25%: madmom against the DTW-aligned chart |
-| A chord swapped for its relative (C for Am): the same | 41%, 33% | 92%, 24% |
+| On the test set | 0.1.0 | Now | Baseline |
+|---|---|---|---|
+| Chords detected with no chart (`majmin`) | 0.62 | 0.62 | 0.72, madmom's CNN chord recogniser |
+| The lead sheet as the chart, every chord written (`majmin`) | 0.76 | 0.76 | 0.88, plain DTW |
+| The lead sheet written once, the phrase played twice (`majmin`) | 0.74 | 0.74 | none: DTW cannot go back |
+| A chord change, median distance from the lead sheet's | 212 ms | 212 ms | 170 ms, plain DTW |
+| Doubts raised on a chart that is right | 2.1 a minute | 1.8 a minute | |
+| A wrong third (A for Am): found, and doubts that are on it | 30%, 26% | 46%, 38% | 96%, 25%: madmom against the DTW-aligned chart |
+| A chord swapped for its relative (C for Am): the same | 41%, 33% | 39%, 36% | 92%, 24% |
 
-`majmin` is [mir_eval](https://github.com/mir-evaluation/mir_eval)'s share of the time with the right root and the right major or minor. Both baselines beat 0.1.0 where they can run at all: plain DTW places a fully written chart better, and a trained chord recogniser set against that alignment finds two to three times as many wrong chords, by raising more than twice as many doubts. GuitarSet is one acoustic guitar with no band, so none of this measures the stems or the beats taken from drums. [`benchmarks/`](benchmarks/) has the protocol, the calibration set's numbers, the confidence intervals and the scripts to run it again.
+`majmin` is [mir_eval](https://github.com/mir-evaluation/mir_eval)'s share of the time with the right root and the right major or minor. Both baselines still win where they can run at all: plain DTW places a fully written chart better, and a trained chord recogniser set against that alignment finds twice as many wrong chords or more, by raising 2.7 times as many doubts. What changed after 0.1.0 is the doubts alone: a test of its own for the third, chosen on the calibration set and kept because it passed, on the test set, a rule written down before it ran. Through added noise or distortion the gain holds, from a lower start (a quarter of the wrong thirds found through noise, up from 18%). GuitarSet is one acoustic guitar with no band, so none of this measures the stems or the beats taken from drums. [`benchmarks/`](benchmarks/) has the protocol, the calibration set's numbers, the confidence intervals and the scripts to run it again.
 
 ## Related work
 
@@ -127,8 +127,8 @@ Aligning a chord sequence from the web to audio, with jumps for the repeats it l
 ## Limits
 
 - **Guitar first.** The tuning and the key are measured on the guitar stem (on all the harmony when separation left it near silent), and a folder of stems needs one.
-- **Weights set by hand, on little.** The weights and margins of 0.1.0 were set on the synthesized songs in the tests and one 4-minute pop-rock recording (75 chord stretches and 8 doubts; a person had settled 4 doubts on that song by ear with an earlier version, and this one flags 2 of those spots). [How well it does](#how-well-it-does) is what that gives on recordings it had not seen.
-- **Most wrong chords get no doubt.** On GuitarSet, three in ten wrong thirds and four in ten relatives are found. On a clean synthesized song, Em where the chart says E fits 0.13 better, near the 0.1 margin; on a recording the third is weaker than that.
+- **Weights set by hand, on little.** The weights and margins of 0.1.0 were set on the synthesized songs in the tests and one 4-minute pop-rock recording (75 chord stretches and 8 doubts; a person had settled 4 doubts on that song by ear with an earlier version, and this one flags 2 of those spots). Since then only the doubts' margins were set on data, GuitarSet's calibration set; the alignment and the detection still run on the hand-set weights. [How well it does](#how-well-it-does) is what that gives on recordings it had not seen.
+- **Most wrong chords get no doubt.** On GuitarSet's test set, under half the wrong thirds and four in ten relatives are found, and about six doubts in ten are not on the wrong chord. Through noise 10 dB under the guitar, a quarter of the wrong thirds are found.
 - **One band recording so far.** GuitarSet is a guitar alone. With drums, bass and separation in the way, the only check is the one song above.
 - **A wrong chord at a section's or a line's edge** can be taken for a jump to another section or line that starts with the chord heard. There is no doubt then, and the section name or `line` gives it away.
 - **A wrong chord in the middle of a line** is a doubt where it is, but the doubt may cover only the start of its bar when the next chord fits the audio about as well: the rest of the bar goes to that chord.

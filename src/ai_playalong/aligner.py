@@ -41,6 +41,7 @@ from .chords import (
     read_chord,
     spell,
     templates,
+    third_swapped,
     transpose,
     uses_flats,
     variant_of,
@@ -60,6 +61,9 @@ BINS = 36  # constant-Q bins per octave: three per semitone
 # must win by RUN_MARGIN times the doubt margin: a whole bar, clearly, so a fill or a passing chord does not count
 RUN_BEATS = 4
 RUN_MARGIN = 3.0
+# a chord that fits better than the chart's on the plain chroma must also fit better on the soft one, by this share
+# of the doubt margin
+SOFT_SHARE = 0.5
 
 
 def _in_bins(tuning: float) -> float:
@@ -183,11 +187,14 @@ def split(beats: Array, parts: int) -> Array:
     return np.concatenate([inner, beats[-1:]])
 
 
-def unit_chroma(harmony: Array, bass: Array | None, grid: Array, tuning: float) -> tuple[Array, Array | None, Array]:
-    """Median chroma between consecutive grid times, the bass chroma (or None), and the mean loudness, one column each."""
+def unit_chroma(harmony: Array, bass: Array | None, grid: Array, tuning: float) -> tuple[Array, Array, Array | None, Array]:
+    """Median chroma between consecutive grid times, the same from the square root of the spectrum (the soft
+    chroma), the bass chroma (or None), and the mean loudness, one column each."""
     import librosa
 
-    c = librosa.feature.chroma_cqt(y=harmony, sr=SR, hop_length=HOP, tuning=_in_bins(tuning), bins_per_octave=BINS)
+    spectrum = np.abs(librosa.cqt(harmony, sr=SR, hop_length=HOP, n_bins=7 * BINS, bins_per_octave=BINS, tuning=_in_bins(tuning)))
+    c = librosa.feature.chroma_cqt(C=spectrum, sr=SR, hop_length=HOP, bins_per_octave=BINS)
+    soft = librosa.feature.chroma_cqt(C=np.sqrt(spectrum), sr=SR, hop_length=HOP, bins_per_octave=BINS)
     cb = None
     if bass is not None:
         cb = librosa.feature.chroma_cqt(
@@ -203,7 +210,8 @@ def unit_chroma(harmony: Array, bass: Array | None, grid: Array, tuning: float) 
     def per_unit(x: Array, agg: Callable[..., Array]) -> Array:
         return np.stack([agg(x[:, a:b], axis=1) for a, b in spans], axis=1)
 
-    return per_unit(c, np.median), (per_unit(cb, np.median) if cb is not None else None), per_unit(rms[None, :n], np.mean)[0]
+    quiet = per_unit(rms[None, :n], np.mean)[0]
+    return per_unit(c, np.median), per_unit(soft, np.median), (per_unit(cb, np.median) if cb is not None else None), quiet
 
 
 def score(cs: Array, bs: Array | None, vectors: Array, basses: IntArray) -> Array:
@@ -320,6 +328,7 @@ class _Heard:
     starts: Array
     ends: Array
     chroma: Array
+    soft: Array
     bass: Array | None
     silent: BoolArray
     per_beat: int
@@ -371,6 +380,7 @@ def align(
     capo: int | None = None,
     transpose_by: int = 0,
     doubt_margin: float = 0.1,
+    third_margin: float = 0.04,
     unclear_below: float = 0.25,
     subdivide: int = 2,
 ) -> AlignResult:
@@ -384,6 +394,9 @@ def align(
     doubt_margin: with a chart, a stretch becomes a doubt when another chord fits it better by at least this much
         (on average over the stretch; the fit of a chord is between 0 and about 1.2). A variant of the chart's chord
         (Esus2, E6, Emaj7, E/G# for E) is never a doubt: guitarists color chords that way.
+    third_margin: a stretch is also a doubt when its chord with the other third (A for Am) fits better by at least
+        this much on the soft chroma, where the margins are smaller. Both margins were set on the calibration split
+        of the benchmark (see benchmarks/README.md).
     unclear_below: without a chart, a chord whose clarity (its `confidence`) is under this becomes a doubt.
     subdivide: columns per beat; chord changes land on these.
 
@@ -402,7 +415,7 @@ def align(
     shift_check: ShiftCheck | None = None
     advice: list[str] = []
     if placed is not None:
-        stretches, shift_check, advice = _follow_chart(heard, placed, doubt_margin)
+        stretches, shift_check, advice = _follow_chart(heard, placed, doubt_margin, third_margin)
     else:
         stretches = _detect(heard)
     stretches = _join_short_silences(stretches, heard.per_beat)
@@ -445,9 +458,9 @@ def _listen(source: str | os.PathLike[str], subdivide: int) -> _Heard:
     beats, bpm = beat_times(parts["drums"], parts["band"], duration)
     per_beat = max(1, int(subdivide))
     grid = split(beats, per_beat)
-    cs, bs, energy = unit_chroma(harmony, parts["bass"], grid, tuning)
+    cs, soft, bs, energy = unit_chroma(harmony, parts["bass"], grid, tuning)
     silent: BoolArray = energy < cast(float, max(0.06 * np.percentile(energy, 90), 1e-4))
-    return _Heard(duration, guitar, tuning, beats, bpm, grid[:-1], grid[1:], cs, bs, silent, per_beat)
+    return _Heard(duration, guitar, tuning, beats, bpm, grid[:-1], grid[1:], cs, soft, bs, silent, per_beat)
 
 
 def _place(chart: Chart, capo: int | None, transpose_by: int) -> _Placed:
@@ -463,7 +476,7 @@ def _place(chart: Chart, capo: int | None, transpose_by: int) -> _Placed:
     return _Placed(slots, capo_used, tuned, shift)
 
 
-def _follow_chart(heard: _Heard, placed: _Placed, doubt_margin: float) -> tuple[list[_Stretch], ShiftCheck, list[str]]:
+def _follow_chart(heard: _Heard, placed: _Placed, doubt_margin: float, third_margin: float) -> tuple[list[_Stretch], ShiftCheck, list[str]]:
     """The chart's chords on the timeline, each stretch checked against what the audio sounds like, and the check
     of the other eleven keys."""
     slots = placed.slots
@@ -512,11 +525,11 @@ def _follow_chart(heard: _Heard, placed: _Placed, doubt_margin: float) -> tuple[
             )
     for g in stretches:
         if g.slot is not None:
-            _check(g, s[g.slot, g.units], heard, doubt_margin)
+            _check(g, s[g.slot, g.units], heard, doubt_margin, third_margin)
     return stretches, shift_check, advice
 
 
-def _check(g: _Stretch, fits: Array, heard: _Heard, doubt_margin: float) -> None:
+def _check(g: _Stretch, fits: Array, heard: _Heard, doubt_margin: float, third_margin: float) -> None:
     """Set what a chart stretch sounds like, its confidence, and the doubt on it, if any. fits: the chart chord's
     fit at each of its columns."""
     ts = g.units
@@ -526,7 +539,8 @@ def _check(g: _Stretch, fits: Array, heard: _Heard, doubt_margin: float) -> None
     root = NOTE_NAMES[read_chord(g.chord).root]
     names, vs, bx, pen = candidates([g.chord, *VOCABULARY, *(root + q for q in VARIANTS)])
     pen[0] = 0.0
-    here = score(heard.chroma[:, ts], None if heard.bass is None else heard.bass[:, ts], vs, bx) - pen[:, None]
+    bass = None if heard.bass is None else heard.bass[:, ts]
+    here = score(heard.chroma[:, ts], bass, vs, bx) - pen[:, None]
     mean = here.mean(axis=1)
     j = int(np.argmax(mean))
     g.heard = names[j]
@@ -534,8 +548,20 @@ def _check(g: _Stretch, fits: Array, heard: _Heard, doubt_margin: float) -> None
     gain = float(mean[j]) - fit
     # a variant of the chart's chord (Esus2 or E/G# for E) is how it was played, not a doubt
     if gain >= doubt_margin and not variant_of(names[j], g.chord):
-        g.found = _Found(names[j], round(gain, 3), g.start, g.end)
-        return
+        # the soft chroma has to agree, by half the margin: it hears the quiet notes the plain one loses under
+        # the loud ones, and a chord that wins on the loud notes alone is often a wrong guess
+        soft = score(heard.soft[:, ts], bass, vs[[0, j]], bx[[0, j]]).mean(axis=1) - pen[[0, j]]
+        if float(soft[1] - soft[0]) >= SOFT_SHARE * doubt_margin:
+            g.found = _Found(names[j], round(gain, 3), g.start, g.end)
+            return
+    # the third on its own: the same chord with its other third, on the soft chroma, at a margin of its own. A
+    # third is the quietest note of a strummed chord, and the plain chroma seldom gives it the margin above
+    swapped = third_swapped(g.chord)
+    if swapped is not None:
+        both = score(heard.soft[:, ts], None, np.array([swapped[1], swapped[2]]), np.array([0, 0])).mean(axis=1)
+        if float(both[1] - both[0]) >= third_margin:
+            g.found = _Found(swapped[0], round(float(both[1] - both[0]), 3), g.start, g.end)
+            return
     # a chord the chart leaves out is held by the chord before it, and the stretch's mean hides it: look for
     # a bar or more inside the stretch that another chord takes clearly
     other = [k for k, n in enumerate(names) if k and not variant_of(n, g.chord)]

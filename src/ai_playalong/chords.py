@@ -169,6 +169,33 @@ def variant_of(a: str, b: str) -> bool:
     return ta is None or tb is None or ta == tb
 
 
+def other_third(name: str) -> str | None:
+    """The chord with the same root and the other third, as a triad or a seventh chord: 'A' -> 'Am', 'E7' -> 'Em7',
+    'F#m7/A' -> 'F#7'. None for a chord with no third to swap, or with both (a sus, a power chord, E7#9)."""
+    c = parse_chord(name)
+    third = _third(c) if c else None
+    if c is None or third is None:
+        return None
+    seventh = "7" if (c.root + 10) % 12 in c.notes else ""
+    return NOTE_NAMES[c.root] + ("m" if third == 4 else "") + seventh
+
+
+def third_swapped(name: str) -> tuple[str, Array, Array] | None:
+    """A chord against itself with the other third: the other chord's name (see `other_third`), the chord's own
+    template, and the same template with the weight of its third moved to the other third, so the two differ in
+    nothing else. None when `other_third` is."""
+    twin = other_third(name)
+    if twin is None:
+        return None
+    c = read_chord(name)
+    own, _ = _template(c)
+    third = next(n for n in c.notes if (n - c.root) % 12 in (3, 4))
+    other = (c.root + 7 - (third - c.root) % 12) % 12
+    moved = own.copy()
+    moved[[third, other]] = own[[other, third]]
+    return twin, own, moved
+
+
 def _third(c: Chord) -> int | None:
     found = {(n - c.root) % 12 for n in c.notes} & {3, 4}
     return found.pop() if len(found) == 1 else None

@@ -30,6 +30,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -122,12 +123,14 @@ CORRUPTIONS = {"third": wrong_third, "relative": relative}
 # the data
 
 
-def read_lead_sheet(jams_file: Path) -> list[tuple[float, float, str]]:
-    """The lead sheet's chords on the timeline, [(start, end, Harte label)], neighbours with the same chord joined."""
+def read_lead_sheet(jams_file: Path, played: bool = False) -> list[tuple[float, float, str]]:
+    """The lead sheet's chords on the timeline, [(start, end, Harte label)], neighbours with the same chord joined.
+    With `played`, GuitarSet's transcription of the chords as they were played instead."""
     doc = json.loads(Path(jams_file).read_text(encoding="utf-8"))
     chords = [a for a in doc["annotations"] if a["namespace"] == "chord"]
     # GuitarSet has two chord annotations: the lead sheet's, and the chords as played (transcribed, with a source)
-    sheet = next((a for a in chords if not a["annotation_metadata"].get("data_source")), chords[0])
+    by_source = {bool(a["annotation_metadata"].get("data_source")): a for a in reversed(chords)}
+    sheet = by_source.get(played, chords[0])
     out: list[tuple[float, float, str]] = []
     for o in sorted(sheet["data"], key=lambda o: o["time"]):
         start, end, label = float(o["time"]), float(o["time"]) + float(o["duration"]), str(o["value"])
@@ -204,6 +207,19 @@ def deviations(truth: list[float], found: list[float]) -> list[float]:
 
 def overlap(a: tuple[float, float], b: tuple[float, float]) -> float:
     return max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
+
+
+def as_played(doubts: list[tuple[float, float, str]], played: list[tuple[float, float, str]]) -> int:
+    """How many doubts hear the root and third the transcription has for most of their length: the player left the
+    lead sheet there, and the doubt is true to the playing."""
+    count = 0
+    for d in doubts:
+        seconds: dict[tuple[int, int] | None, float] = {}
+        for p in played:
+            seconds[chord_class(p[2])] = seconds.get(chord_class(p[2]), 0.0) + overlap(d[:2], p[:2])
+        most = max(seconds, key=lambda c: seconds[c]) if seconds else None
+        count += most is not None and seconds[most] > 0 and most == chord_class(d[2])
+    return count
 
 
 def score_doubts(doubts: list[tuple[float, float, str]], wrong: list[tuple[float, float, str]]) -> dict:
@@ -295,15 +311,39 @@ def disagreements(aligned: list[tuple[float, float, str]], recognised: list[tupl
 # one excerpt
 
 
-def measure(excerpt: dict, madmom: str | None, runs: tuple[str, ...]) -> dict:
+CONDITIONS = {"clean": {}, "noise": {"noise_db": 10.0}, "distortion": {"drive": 8.0}}
+
+
+def worsened(excerpt: dict, condition: str, folder: str) -> dict:
+    """The excerpt with its audio made worse as the condition says, written under `folder`."""
+    import soundfile as sf
+
+    from ai_playalong.aligner import SR, load
+    from ai_playalong.synth import dirty
+
+    y = dirty(load(excerpt["audio"]), **CONDITIONS[condition])
+    target = Path(folder) / f"{excerpt['id']}.wav"
+    sf.write(target, y / max(1.0, float(np.abs(y).max())), SR, subtype="PCM_16")
+    return {**excerpt, "audio": str(target)}
+
+
+def measure(excerpt: dict, madmom: str | None, runs: tuple[str, ...], condition: str = "clean") -> dict:
     """Everything measured on one excerpt, as sums that add up over excerpts."""
+    if condition != "clean":
+        with tempfile.TemporaryDirectory(prefix="ai-playalong-bench-") as folder:
+            # madmom heard the clean recording, so its rows are left out
+            return measure(worsened(excerpt, condition, folder), None, runs)
     sheet = read_lead_sheet(Path(excerpt["jams"]))
+    played = read_lead_sheet(Path(excerpt["jams"]), played=True)
     labels = [x for _, _, x in sheet]
     truth_changes = changes(sheet)
     out: dict = {"id": excerpt["id"], "seconds": sheet[-1][1] - sheet[0][0]}
 
     def timeline(estimate: list[tuple[float, float, str]]) -> dict:
         return {**chord_scores(sheet, estimate), "edges": deviations(truth_changes, changes(estimate))}
+
+    def false_doubts(doubts: list[tuple[float, float, str]]) -> dict:
+        return {"false_doubts": len(doubts), "as_played": as_played(doubts, played), "doubt_seconds": sum(d[1] - d[0] for d in doubts)}
 
     recognised: dict[str, list[tuple[float, float, str]]] = {}
     if madmom:
@@ -321,17 +361,14 @@ def measure(excerpt: dict, madmom: str | None, runs: tuple[str, ...]) -> dict:
         segments, doubts = run_align(excerpt["audio"], chart_text(labels))
         aligned = dtw_align(chroma, labels)
         out["chart"] = {
-            "ai-playalong": {**timeline(segments), "false_doubts": len(doubts), "doubt_seconds": sum(d[1] - d[0] for d in doubts)},
+            "ai-playalong": {**timeline(segments), **false_doubts(doubts)},
             "dtw": timeline(aligned),
         }
         if judge:
-            found = disagreements(aligned, judge)
-            out["chart"]["dtw+madmom"] = {"false_doubts": len(found), "doubt_seconds": sum(d[1] - d[0] for d in found)}
+            out["chart"]["dtw+madmom"] = false_doubts(disagreements(aligned, judge))
     if "once" in runs and (written := phrase(labels)):
         segments, doubts = run_align(excerpt["audio"], chart_text(written))
-        out["once"] = {
-            "ai-playalong": {**timeline(segments), "false_doubts": len(doubts), "doubt_seconds": sum(d[1] - d[0] for d in doubts)}
-        }
+        out["once"] = {"ai-playalong": {**timeline(segments), **false_doubts(doubts)}}
     for kind, corrupt in CORRUPTIONS.items():
         if kind not in runs:
             continue
@@ -401,8 +438,10 @@ def summarise(rows: list[dict], seed: int = 0) -> dict:
                 }
             if "false_doubts" in some[0][run][system]:
                 minutes = sum(r["seconds"] for r in some) / 60
+                raised = sum(r[run][system]["false_doubts"] for r in some)
                 s["false_doubts"] = {
-                    "per_minute": round(sum(r[run][system]["false_doubts"] for r in some) / minutes, 2),
+                    "per_minute": round(raised / minutes, 2),
+                    "as_played": round(sum(r[run][system]["as_played"] for r in some) / raised, 3) if raised else None,
                     "share_of_time": round(sum(r[run][system]["doubt_seconds"] for r in some) / (minutes * 60), 3),
                     "excerpts_with_none": round(float(np.mean([r[run][system]["false_doubts"] == 0 for r in some])), 3),
                 }
@@ -479,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--detail", type=Path, help="where the per-excerpt sums are written (JSON)")
     ap.add_argument("--madmom", type=Path, help="the folder benchmarks/madmom_chords.py wrote")
     ap.add_argument("--runs", default="detect,chart,once,third,relative", help="which parts to run")
+    ap.add_argument("--condition", default="clean", choices=sorted(CONDITIONS), help="make the audio worse first (see CONDITIONS)")
     ap.add_argument("--jobs", type=int, default=max(1, min(8, (os.cpu_count() or 2) // 2)), help="processes (default: up to 8)")
     ap.add_argument("--limit", type=int, help="only the first N excerpts (to try it out)")
     args = ap.parse_args(argv)
@@ -489,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     runs = tuple(r for r in args.runs.split(",") if r)
     started = time.time()
-    jobs = [(e, str(args.madmom) if args.madmom else None, runs) for e in excerpts]
+    jobs = [(e, str(args.madmom) if args.madmom else None, runs, args.condition) for e in excerpts]
     rows = []
     one_thread()
     if args.jobs <= 1:
@@ -508,6 +548,7 @@ def main(argv: list[str] | None = None) -> int:
         "benchmark": "GuitarSet, comping excerpts, mono microphone",
         "protocol": PROTOCOL,
         "split": args.split,
+        "condition": args.condition,
         "players": list(SPLITS[args.split]),
         "excerpts": len(rows),
         "minutes": round(sum(r["seconds"] for r in rows) / 60, 1),
