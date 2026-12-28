@@ -21,6 +21,7 @@ Add the `separate` extra only to run Demucs for real; the tests do not need it.
 pytest                                  # everything, offline, in seconds
 pytest --cov=ai_playalong --cov-branch  # with coverage
 ruff check . && ruff format --check .   # lint and format, as CI runs them
+mypy                                    # types, strict, over src
 python scripts/check_public.py          # the publication guard
 ```
 

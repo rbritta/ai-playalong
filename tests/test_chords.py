@@ -114,3 +114,13 @@ def test_spelling_follows_the_key():
 )
 def test_variants_of_a_chord(a, b, same):
     assert variant_of(a, b) is same
+
+
+def test_templates_take_only_chords():
+    from ai_playalong.chords import read_chord, templates
+
+    vectors, basses = templates(["G/B", "Em7"])
+    assert vectors.shape == (2, 12) and basses.tolist() == [11, 4]
+    assert read_chord("G/B").bass == 11
+    with pytest.raises(ValueError, match="not a chord: 'lyrics'"):
+        templates(["G", "lyrics"])

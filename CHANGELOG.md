@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The result has a contract.** `align` returns an `AlignResult` (`ai_playalong.result`: `TypedDict`s for the result and its parts), with a new field, `schema_version` (1), that goes up when a field is removed, renamed or changes meaning. Nothing else in the result changed: the same values, checked on the GuitarSet calibration split and on the synthesized songs.
+- **Typed throughout**: mypy in strict mode runs in CI. `align` is now a short function over named steps (listen, place the chart, follow it or detect, join silences, spell, list the doubts).
 - **A benchmark on GuitarSet** ([`benchmarks/`](benchmarks/)): chords with and without a chart and the doubts on charts with one chord made wrong, scored with mir_eval beside plain DTW and madmom, on a calibration split and a test split by player. The README publishes what 0.1.0 scores on the test split.
 
 ## 0.1.0 (2026-12-20)

@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
+
+Array = npt.NDArray[np.floating]
+IntArray = npt.NDArray[np.integer]
 
 NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"]
 PITCH = {
@@ -79,18 +84,26 @@ def parse_chord(name: str) -> Chord | None:
     return Chord(s, root, tuple((root + i) % 12 for i in intervals), root if bass is None else bass)
 
 
+def read_chord(name: str) -> Chord:
+    """parse_chord for a name that has to be a chord: anything else is a ValueError."""
+    c = parse_chord(name)
+    if c is None:
+        raise ValueError(f"not a chord: {name!r}")
+    return c
+
+
 def _note(name: str) -> int | None:
     return PITCH.get(name[:1].upper() + name[1:])
 
 
-def _rename(name: str, pick) -> str:
+def _rename(name: str, pick: Callable[[int], str]) -> str:
     """The chord name with its root and slash bass renamed by pick(pitch class) -> note name; not a chord: unchanged."""
     s = str(name)
     m = re.match(rf"^({ROOT})(.*)$", s)
     if not m or m.group(1) not in PITCH:
         return s
 
-    def bass(b: re.Match) -> str:
+    def bass(b: re.Match[str]) -> str:
         p = _note(b.group(1))
         return b.group(0) if p is None else "/" + pick(p)
 
@@ -104,11 +117,13 @@ def transpose(name: str, semitones: int) -> str:
     return _rename(name, lambda p: NOTE_NAMES[(p + semitones) % 12])
 
 
-def template(name: str) -> tuple[np.ndarray, int] | tuple[None, None]:
+def template(name: str) -> tuple[Array, int] | tuple[None, None]:
     """The unit chroma vector the aligner compares with the audio, and the bass pitch class it expects."""
     c = parse_chord(name)
-    if not c:
-        return None, None
+    return _template(c) if c else (None, None)
+
+
+def _template(c: Chord) -> tuple[Array, int]:
     v = np.zeros(12)
     for i, n in enumerate(c.notes):
         v[n] = 1.0 if i < 3 else 0.55  # an extension weighs less than the triad
@@ -163,21 +178,26 @@ def _third(c: Chord) -> int | None:
 VARIANTS = ("", "m", "7", "m7", "maj7", "sus2", "sus4", "dim", "aug", "6", "m6", "add9")
 
 
-def _penalty(name: str) -> float:
+def _penalty(c: Chord) -> float:
     # a richer chord wins only by a margin: without it every major chord comes out as 7 or maj7, and a triad
     # as its own inversion
-    c = parse_chord(name)
     return (0.04 if len(c.notes) > 3 else 0.0) + (0.03 if c.bass != c.root else 0.0)
 
 
-def candidates(names: list[str]) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
+def templates(names: list[str]) -> tuple[Array, IntArray]:
+    """The templates and the basses of chord names, one row each. A name that is not a chord is a ValueError."""
+    vectors, basses = zip(*(_template(read_chord(n)) for n in names), strict=True)
+    return np.array(vectors), np.array(basses)
+
+
+def candidates(names: list[str]) -> tuple[list[str], Array, IntArray, Array]:
     """Templates, basses and penalties of a list of chord names (unreadable names are left out)."""
-    names = [n for n in dict.fromkeys(names) if parse_chord(n)]
-    vectors, basses = zip(*(template(n) for n in names), strict=True)
-    return names, np.array(vectors), np.array(basses), np.array([_penalty(n) for n in names])
+    chords = {n: c for n in names if (c := parse_chord(n))}
+    vectors, basses = templates(list(chords))
+    return list(chords), vectors, basses, np.array([_penalty(c) for c in chords.values()])
 
 
-def _vocabulary() -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
+def _vocabulary() -> tuple[list[str], Array, IntArray, Array]:
     names = [r + q for r in NOTE_NAMES for q in ("", "m", "7", "m7", "maj7")]
     # first and second inversions of the triads: without them the bass of G/B makes it Bm
     for i, r in enumerate(NOTE_NAMES):

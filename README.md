@@ -77,6 +77,7 @@ for stretch in result["doubts"]:
 
 | Field | What it is |
 |---|---|
+| `schema_version` | 1. It goes up when a field is removed or renamed, or changes what it holds; a new field leaves it alone |
 | `chords` | the timeline: `start`, `end` (seconds), `chord` (as it sounds), `chart_chord` (as written), `section`, `position` (index into `chart.sequence`), `line` (the chart line, from 1), `heard` (the chord that fits the audio best), `confidence`, `beats`. `N` is silence, with the chart fields, `heard` and `confidence` set to `null`. |
 | `doubts` | stretches to listen to, each with `start`, `end` and `items`: `index` into `chords`, `start`, `end`, `expected` (the chart's chord as it sounds), `heard`, `margin` (how much better `heard` fits), `reason` (a sentence in English) |
 | `key` | `name`, `correlation`, `margin` over the runner-up, and `ambiguous` when that margin is under 0.05 (often the relative key) |
@@ -86,6 +87,8 @@ for stretch in result["doubts"]:
 | `shift` | semitones the chart was moved to sound: `capo` plus `tuning_offset` plus `transpose_by` |
 | `shift_check`, `advice` | the shift that fits the audio best (`best`, its `fit`, and `fit_as_placed` for the shift used), and `advice`, a list with a sentence when that shift beats the one used by 0.05 |
 | `with_chart`, `coverage`, `duration` | whether a chart was used, the share of the song with a chord, the length |
+
+The same fields are declared as types in [`ai_playalong.result`](src/ai_playalong/result.py) (`AlignResult` and its parts, all `TypedDict`s, exported from the package), and the package is typed throughout (`py.typed`, checked with mypy in strict mode).
 
 `section` is the chart's name for the block. A name that comes back is numbered (`Verse 2`), and chords before any name are `Part 1`.
 

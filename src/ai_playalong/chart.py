@@ -13,7 +13,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from .chords import BASS, ROOT, spell, transpose, uses_flats
 
@@ -179,7 +179,7 @@ class Chart:
             list(self.notes),
         )
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "key": self.key,
             "capo": self.capo,
@@ -277,7 +277,7 @@ def read_chart(text: str) -> Chart:
             chords = chord_line(rest) if rest else None
             # a label in another language is a section when chords follow it, on its line or the next one; a
             # label with one chord ("Key" in another language) or a tuning (six bare notes) is information
-            tuning_like = bool(chords) and len(chords) >= 6 and all(re.fullmatch(ROOT, c) for c in chords)
+            tuning_like = chords is not None and len(chords) >= 6 and all(re.fullmatch(ROOT, c) for c in chords)
             if _LABEL.match(t) or (not rest and chords_ahead(i)) or (chords and len(chords) >= 2 and not tuning_like):
                 current = open_section(m.group(1), "label", min(8, int(m.group(2) or m.group(3) or 1)))
                 if chords:
@@ -335,8 +335,9 @@ def tuning_offset(tuning: str | None) -> int | None:
         return None
     notes = re.findall(r"(?<![\w#])([A-Ga-g][#b]?)(?![\w#])", text)
     if len(notes) == 6:
-        pitches = [PITCH.get(n[:1].upper() + n[1:]) for n in notes]
-        if None not in pitches:
+        names = [n[:1].upper() + n[1:] for n in notes]
+        pitches = [PITCH[n] for n in names if n in PITCH]
+        if len(pitches) == 6:
             moves = {(p - q) % 12 for p, q in zip(pitches, _STANDARD, strict=True)}
             moves_upper = {(p - q) % 12 for p, q in zip(pitches[1:], _STANDARD[1:], strict=True)}
             # every string moved alike, or all but the low one (a drop tuning)
@@ -367,7 +368,7 @@ def decode_chart(data: bytes) -> str:
     return text
 
 
-def read_chart_file(path: str | os.PathLike) -> Chart:
+def read_chart_file(path: str | os.PathLike[str]) -> Chart:
     """read_chart on a file, decoded as decode_chart decodes it."""
     return read_chart(decode_chart(Path(path).read_bytes()))
 

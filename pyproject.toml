@@ -29,7 +29,7 @@ classifiers = [
 
 [project.optional-dependencies]
 separate = ["demucs>=4.0.1"]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff==0.17.7", "mir_eval>=0.7"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff==0.17.7", "mypy==2.5.0", "mir_eval>=0.7"]
 
 [project.scripts]
 ai-playalong = "ai_playalong.cli:main"
@@ -51,6 +51,16 @@ ai_playalong = ["py.typed"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["error::ResourceWarning"]
+
+[tool.mypy]
+files = ["src"]
+strict = true
+python_version = "3.11"
+
+[[tool.mypy.overrides]]
+# soundfile ships no types
+module = "soundfile"
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 140

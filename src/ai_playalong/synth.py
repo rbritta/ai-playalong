@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from .aligner import SR
-from .chords import parse_chord
+from .chords import Array, parse_chord
 
 # what the song plays (sounding), as (section, chords); each chord lasts `beats_per_chord` beats
 DEMO_SONG = [
@@ -33,7 +34,7 @@ the chorus line
 """
 
 
-def _note(midi: float, n: int, decay: float) -> np.ndarray:
+def _note(midi: float, n: int, decay: float) -> Array:
     t = np.arange(n) / SR
     f = 440.0 * 2 ** ((midi - 69) / 12)
     y = sum(a * np.sin(2 * np.pi * f * h * t) for h, a in ((1, 1.0), (2, 0.5), (3, 0.3), (4, 0.15)))
@@ -47,7 +48,7 @@ def render(
     seed: int = 0,
     detune: float = 0.0,
     drums_from: float = 0.0,
-) -> tuple[dict, list[dict]]:
+) -> tuple[dict[str, Array], list[dict[str, Any]]]:
     """The stems {'guitar', 'bass', 'drums'} as arrays at SR, and the truth: [{'start', 'end', 'chord', 'section'}].
 
     beats_per_chord: one number for every chord, or one per chord. detune: cents off A440 for the guitar and the
@@ -93,7 +94,9 @@ def render(
     return stems, truth
 
 
-def write_demo(folder: str | os.PathLike, song: list[tuple[str, list[str]]] | None = None, chart: str | None = None, **kw) -> dict:
+def write_demo(
+    folder: str | os.PathLike[str], song: list[tuple[str, list[str]]] | None = None, chart: str | None = None, **kw: Any
+) -> dict[str, Any]:
     """Write folder/stems/*.wav, folder/song.wav (the mix) and folder/chart.txt; return their paths and the truth.
 
     Without `song`, the demo song and its chart (with its capo, its missing repeat and its wrong chord). With a

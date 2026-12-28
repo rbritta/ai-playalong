@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 
@@ -34,7 +35,14 @@ def _ffmpeg() -> str | None:
     return shutil.which("ffmpeg")
 
 
-def _run(cmd: list[str], timeout: float | None, progress: bool, cwd: Path | None = None) -> subprocess.CompletedProcess:
+class Stem(TypedDict):
+    """A stem `separate` wrote: its file, and its mean loudness in dB."""
+
+    path: str
+    db: float
+
+
+def _run(cmd: list[str], timeout: float | None, progress: bool, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     # with progress, Demucs draws its bar on our stderr and an error is only its exit code
     return subprocess.run(
         cmd,
@@ -49,8 +57,13 @@ def _run(cmd: list[str], timeout: float | None, progress: bool, cwd: Path | None
 
 
 def separate(
-    audio: str | os.PathLike, out_dir: str | os.PathLike, *, mp3: bool = True, timeout: float | None = None, progress: bool = False
-) -> dict:
+    audio: str | os.PathLike[str],
+    out_dir: str | os.PathLike[str],
+    *,
+    mp3: bool = True,
+    timeout: float | None = None,
+    progress: bool = False,
+) -> dict[str, Stem]:
     """Write one file per stem into out_dir and return {stem: {"path": ..., "db": mean loudness}}.
 
     A stem near -50 dB or below is silence with a little bleed: the song has no such instrument, and a player may
@@ -78,7 +91,7 @@ def separate(
             last = (r.stderr or "").strip().splitlines()[-1:] or [f"exit code {r.returncode}"]
             raise SeparationError(f"demucs failed: {last[0][:300]}")
         produced = tmp / MODEL / audio.stem
-        stems = {}
+        stems: dict[str, Stem] = {}
         for name in STEMS:
             src = produced / f"{name}.mp3"
             if not src.is_file():

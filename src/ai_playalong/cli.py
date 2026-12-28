@@ -11,8 +11,10 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import TextIO
 
 from . import __version__
+from .result import AlignResult
 
 
 def _clock(s: float) -> str:
@@ -31,12 +33,12 @@ def _read_text(name: str) -> str:
     return decode_chart(sys.stdin.buffer.read() if name == "-" else Path(name).read_bytes())
 
 
-def _print_alignment(r: dict, out=None) -> None:
+def _print_alignment(r: AlignResult, out: TextIO | None = None) -> None:
     out = out or sys.stdout
     key = r["key"]
     n = r["shift"]
     shift = f", chart moved {n:+d} semitone{'s' if abs(n) != 1 else ''}" if r["with_chart"] and n else ""
-    ambiguous = " or its relative" if key.get("ambiguous") and key["name"] else ""
+    ambiguous = " or its relative" if key["ambiguous"] and key["name"] else ""
     print(f"key {key['name'] or '?'}{ambiguous}, {r['bpm']} BPM, tuning {r['tuning_cents']:+d} cents{shift}", file=out)
     width = max([len(g["chord"]) for g in r["chords"]] + [3])
     sections = max([len(g["section"] or "") for g in r["chords"]] + [0])
@@ -58,7 +60,7 @@ def _print_alignment(r: dict, out=None) -> None:
         for s in r["doubts"]:
             for d in s["items"]:
                 print(f"{_clock(d['start']):>7} {_clock(d['end']):>7}  {d['reason']}", file=out)
-    for a in r.get("advice", []):
+    for a in r["advice"]:
         print(f"\nnote: {a}", file=out)
 
 
@@ -99,8 +101,8 @@ def main(argv: list[str] | None = None) -> int:
             from .separation import separate
 
             stems = separate(o.audio, o.out_dir, mp3=not o.wav, timeout=o.timeout, progress=sys.stderr.isatty())
-            for name, s in stems.items():
-                print(f"{name:<7} {s['db']:>6.1f} dB  {s['path']}")
+            for name, stem in stems.items():
+                print(f"{name:<7} {stem['db']:>6.1f} dB  {stem['path']}")
             return 0
         if o.cmd == "chart":
             from .chart import read_chart
@@ -126,8 +128,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("--chart needs a file name (or - for stdin)")
             if o.chart is None and (o.capo is not None or o.transpose):
                 raise ValueError("--capo and --transpose move a chart's chords: they need --chart")
-            chart = _read_text(o.chart) if o.chart else None
-            r = align(o.source, chart, capo=o.capo, transpose_by=o.transpose)
+            text = _read_text(o.chart) if o.chart else None
+            r = align(o.source, text, capo=o.capo, transpose_by=o.transpose)
             if o.json:
                 print(json.dumps(r, ensure_ascii=False, allow_nan=False))
             else:

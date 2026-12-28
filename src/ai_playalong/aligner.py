@@ -19,11 +19,14 @@ Chord names here are the ones that SOUND. A capo moves the shapes on the chart u
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict, cast
 
 import numpy as np
 
-from .chart import Chart, read_chart, read_chart_file, tuning_offset
+from .chart import Chart, Slot, read_chart, read_chart_file, tuning_offset
 from .chords import (
     NOTE_NAMES,
     VARIANTS,
@@ -31,14 +34,20 @@ from .chords import (
     VOCABULARY_BASS,
     VOCABULARY_PENALTY,
     VOCABULARY_VECTORS,
+    Array,
+    IntArray,
     candidates,
     parse_chord,
+    read_chord,
     spell,
-    template,
+    templates,
     transpose,
     uses_flats,
     variant_of,
 )
+from .result import RESULT_VERSION, AlignResult, ChordSegment, Doubt, DoubtStretch, Key, ShiftCheck
+
+BoolArray = np.ndarray[tuple[int, ...], np.dtype[np.bool_]]
 
 SR = 22050
 HOP = 512
@@ -58,7 +67,7 @@ def _in_bins(tuning: float) -> float:
     return tuning * BINS / 12
 
 
-def load(path: str | os.PathLike, sr: int = SR) -> np.ndarray:
+def load(path: str | os.PathLike[str], sr: int = SR) -> Array:
     """Mono audio at `sr`. A file no decoder can read is a ValueError that names it."""
     import warnings
 
@@ -75,10 +84,10 @@ def load(path: str | os.PathLike, sr: int = SR) -> np.ndarray:
             raise
         hint = "" if Path(path).suffix.lower() in AUDIO_EXTENSIONS else " (WAV, MP3, FLAC and OGG are read; convert other formats first)"
         raise ValueError(f"cannot read audio from {path}: {str(e) or type(e).__name__}{hint}") from e
-    return y
+    return np.asarray(y)
 
 
-def find_stem(folder: str | os.PathLike, name: str) -> Path | None:
+def find_stem(folder: str | os.PathLike[str], name: str) -> Path | None:
     """The stem file of that name (any case: guitar.WAV counts); with several formats in the folder, the newest, as
     an old separation can be left behind."""
     want = {f"{name}{ext}".lower() for ext in AUDIO_EXTENSIONS}
@@ -86,7 +95,18 @@ def find_stem(folder: str | os.PathLike, name: str) -> Path | None:
     return max(found, key=lambda p: p.stat().st_mtime) if found else None
 
 
-def load_parts(source: str | os.PathLike) -> dict:
+class Parts(TypedDict):
+    """What `load_parts` returns."""
+
+    harmony: Array
+    drums: Array | None
+    band: Array
+    bass: Array | None
+    guitar: Array
+    duration: float
+
+
+def load_parts(source: str | os.PathLike[str]) -> Parts:
     """The parts the aligner listens to: harmony (guitar + piano + other), drums (or None), the rest of the band,
     bass (or None), guitar, and the duration in seconds.
 
@@ -103,30 +123,34 @@ def load_parts(source: str | os.PathLike) -> dict:
         raise FileNotFoundError(f"no guitar stem in {source} (guitar.wav, guitar.mp3, ...)")
     n = max(len(y) for y in ys.values())
 
-    def pad(y: np.ndarray) -> np.ndarray:
+    def pad(y: Array) -> Array:
         return np.pad(y, (0, n - len(y)))
 
     drums = pad(ys["drums"]) if "drums" in ys and np.sqrt(np.mean(ys["drums"] ** 2)) > 0.01 else None
     return {
-        "harmony": sum(pad(ys[s]) for s in ("guitar", "piano", "other") if s in ys),
+        "harmony": _mix([pad(ys[s]) for s in ("guitar", "piano", "other") if s in ys]),
         "drums": drums,
-        "band": sum(pad(y) for s, y in ys.items() if s != "drums"),
+        "band": _mix([pad(y) for s, y in ys.items() if s != "drums"]),
         "bass": pad(ys["bass"]) if "bass" in ys else None,
         "guitar": pad(ys["guitar"]),
         "duration": n / SR,
     }
 
 
-def beat_times(drums: np.ndarray | None, band: np.ndarray, duration: float) -> tuple[np.ndarray, float]:
+def _mix(ys: list[Array]) -> Array:
+    return sum(ys[1:], start=ys[0])
+
+
+def beat_times(drums: Array | None, band: Array, duration: float) -> tuple[Array, float]:
     """Beat times from 0 to the end of the song, and the tempo in BPM.
 
     The onsets of the drums lead; the rest of the band's count too, so a stretch without drums still has a pulse.
     Any gap longer than 1.5 beats (an intro without drums, a break, the end) is filled at the median beat."""
     import librosa
 
-    def env(y: np.ndarray) -> np.ndarray:
+    def env(y: Array) -> Array:
         o = librosa.onset.onset_strength(y=y, sr=SR, hop_length=HOP)
-        return o / (o.max() + 1e-9)
+        return np.asarray(o / (np.max(o) + 1e-9))
 
     onsets = env(band) if drums is None else env(drums) + 0.5 * env(band)
     _, b = librosa.beat.beat_track(onset_envelope=onsets, sr=SR, hop_length=HOP, units="time", trim=False)
@@ -150,7 +174,7 @@ def beat_times(drums: np.ndarray | None, band: np.ndarray, duration: float) -> t
     return np.array(grid), round(pulse / 2 if pulse > 150 else pulse, 1)
 
 
-def split(beats: np.ndarray, parts: int) -> np.ndarray:
+def split(beats: Array, parts: int) -> Array:
     """Each beat interval cut into `parts` equal ones."""
     if parts <= 1:
         return beats
@@ -159,7 +183,7 @@ def split(beats: np.ndarray, parts: int) -> np.ndarray:
     return np.concatenate([inner, beats[-1:]])
 
 
-def unit_chroma(harmony: np.ndarray, bass: np.ndarray | None, grid: np.ndarray, tuning: float):
+def unit_chroma(harmony: Array, bass: Array | None, grid: Array, tuning: float) -> tuple[Array, Array | None, Array]:
     """Median chroma between consecutive grid times, the bass chroma (or None), and the mean loudness, one column each."""
     import librosa
 
@@ -176,13 +200,13 @@ def unit_chroma(harmony: np.ndarray, bass: np.ndarray | None, grid: np.ndarray, 
     frames = np.clip(librosa.time_to_frames(grid, sr=SR, hop_length=HOP), 0, n - 1)
     spans = [(int(a), max(int(a) + 1, int(b))) for a, b in zip(frames[:-1], frames[1:], strict=True)]
 
-    def per_unit(x: np.ndarray, agg) -> np.ndarray:
+    def per_unit(x: Array, agg: Callable[..., Array]) -> Array:
         return np.stack([agg(x[:, a:b], axis=1) for a, b in spans], axis=1)
 
     return per_unit(c, np.median), (per_unit(cb, np.median) if cb is not None else None), per_unit(rms[None, :n], np.mean)[0]
 
 
-def score(cs: np.ndarray, bs: np.ndarray | None, vectors: np.ndarray, basses: np.ndarray) -> np.ndarray:
+def score(cs: Array, bs: Array | None, vectors: Array, basses: IntArray) -> Array:
     """How well each chord fits each column: cosine with its template, plus up to 0.18 when its bass note sounds in the bass stem."""
     unit = cs / (np.linalg.norm(cs, axis=0, keepdims=True) + 1e-9)
     s = vectors @ unit
@@ -191,7 +215,7 @@ def score(cs: np.ndarray, bs: np.ndarray | None, vectors: np.ndarray, basses: np
     return s
 
 
-def estimate_key(chroma: np.ndarray) -> dict:
+def estimate_key(chroma: Array) -> Key:
     """Krumhansl-Schmuckler: the major or minor key profile that correlates best with the mean chroma.
 
     `ambiguous` when the runner-up (often the relative key) is within 0.05."""
@@ -210,7 +234,7 @@ def estimate_key(chroma: np.ndarray) -> dict:
 
 
 def viterbi(
-    s: np.ndarray,
+    s: Array,
     section_starts: list[int],
     line_starts: list[int] | None = None,
     min_units: int = 2,
@@ -219,7 +243,7 @@ def viterbi(
     jump_back: float = 0.6,
     jump_line: float = 1.2,
     jump_mid: float = 3.0,
-) -> np.ndarray:
+) -> IntArray:
     """The chart position at each column. s: (positions, columns) fit of each position at each column.
 
     A position lasts at least `min_units` columns (a beat), so the path cannot rush through the rest of a section
@@ -276,7 +300,7 @@ def viterbi(
     return path
 
 
-def _read(chart: Chart | str | os.PathLike | None) -> Chart | None:
+def _read(chart: Chart | str | os.PathLike[str] | None) -> Chart | None:
     if chart is None or isinstance(chart, Chart):
         return chart
     if isinstance(chart, os.PathLike):
@@ -284,17 +308,73 @@ def _read(chart: Chart | str | os.PathLike | None) -> Chart | None:
     return read_chart(chart)
 
 
+@dataclass
+class _Heard:
+    """What was measured on the audio: one column per grid interval (`per_beat` of them to a beat)."""
+
+    duration: float
+    guitar: Array  # where the tuning and the key are measured
+    tuning: float
+    beats: Array
+    bpm: float
+    starts: Array
+    ends: Array
+    chroma: Array
+    bass: Array | None
+    silent: BoolArray
+    per_beat: int
+
+
+@dataclass
+class _Placed:
+    """A chart moved to where it sounds. slots: (position in chart.sequence, slot, the chord as it sounds)."""
+
+    slots: list[tuple[int, Slot, str]]
+    capo: int
+    tuned: int
+    shift: int
+
+
+@dataclass
+class _Found:
+    """A doubt on a stretch, or on a run inside it: what the audio sounds like, and by how much it fits better."""
+
+    heard: str
+    margin: float
+    start: float
+    end: float
+
+
+@dataclass
+class _Stretch:
+    """A run of columns with one chord; `chord` is "N" for silence. `slot` indexes `_Placed.slots`."""
+
+    start: float
+    end: float
+    chord: str
+    units: list[int]
+    slot: int | None = None
+    chart_chord: str | None = None
+    section: str | None = None
+    position: int | None = None
+    line: int | None = None
+    heard: str | None = None
+    confidence: float | None = None
+    found: _Found | None = None
+    beats: float = 0.0
+
+
 def align(
-    source: str | os.PathLike,
-    chart: Chart | str | os.PathLike | None = None,
+    source: str | os.PathLike[str],
+    chart: Chart | str | os.PathLike[str] | None = None,
     *,
     capo: int | None = None,
     transpose_by: int = 0,
     doubt_margin: float = 0.1,
     unclear_below: float = 0.25,
     subdivide: int = 2,
-) -> dict:
-    """The chords of a song on its timeline.
+) -> AlignResult:
+    """The chords of a song on its timeline (the fields are in `ai_playalong.result`).
 
     source: a folder of stems (see `load_parts`) or one audio file.
     chart: a `Chart`, a chart's text (a `str`), a chart file (a `Path`), or None to detect the chords from the audio.
@@ -310,14 +390,47 @@ def align(
     Raises ValueError for audio that is silent, shorter than two seconds or unreadable, for a chart with no chord it
     can read, and for capo or transpose_by without a chart.
     """
+    sheet = _read(chart)
+    if sheet is None and (capo is not None or transpose_by):
+        raise ValueError("capo and transpose_by move a chart's chords: they need a chart")
+    if sheet is not None and not sheet.sequence:
+        hint = " (a str is the chart's text; pass a Path to read a file)" if isinstance(chart, str) and _is_file(chart) else ""
+        raise ValueError("no chord could be read from the chart" + hint)
+    heard = _listen(source, subdivide)
+    placed = _place(sheet, capo, transpose_by) if sheet is not None else None
+
+    shift_check: ShiftCheck | None = None
+    advice: list[str] = []
+    if placed is not None:
+        stretches, shift_check, advice = _follow_chart(heard, placed, doubt_margin)
+    else:
+        stretches = _detect(heard)
+    stretches = _join_short_silences(stretches, heard.per_beat)
+    key = _key_heard(heard)
+    doubts = _spell_and_doubt(stretches, uses_flats(key["name"]), placed, unclear_below)
+    return {
+        "schema_version": RESULT_VERSION,
+        "duration": round(heard.duration, 2),
+        "tuning_cents": round(heard.tuning * 100),
+        "key": key,
+        "bpm": heard.bpm,
+        "beats": [round(float(b), 3) for b in heard.beats],
+        "chords": [_segment(g) for g in stretches],
+        "doubts": _group(doubts),
+        "with_chart": placed is not None,
+        "capo": placed.capo if placed is not None else None,
+        "tuning_offset": placed.tuned if placed is not None else None,
+        "shift": placed.shift if placed is not None else 0,
+        "shift_check": shift_check,
+        "advice": advice,
+        "coverage": round(sum(g.end - g.start for g in stretches if g.chord != "N") / max(heard.duration, 1e-9), 3),
+    }
+
+
+def _listen(source: str | os.PathLike[str], subdivide: int) -> _Heard:
+    """Load the audio and measure what the rest works on: tuning, beats, and a chroma per grid interval."""
     import librosa
 
-    given, chart = chart, _read(chart)
-    if chart is None and (capo is not None or transpose_by):
-        raise ValueError("capo and transpose_by move a chart's chords: they need a chart")
-    if chart is not None and not chart.sequence:
-        hint = " (a str is the chart's text; pass a Path to read a file)" if isinstance(given, str) and _is_file(given) else ""
-        raise ValueError("no chord could be read from the chart" + hint)
     parts = load_parts(source)
     duration, harmony, guitar = parts["duration"], parts["harmony"], parts["guitar"]
     if duration < MIN_SECONDS:
@@ -330,227 +443,221 @@ def align(
         guitar = harmony
     tuning = float(librosa.estimate_tuning(y=guitar, sr=SR))
     beats, bpm = beat_times(parts["drums"], parts["band"], duration)
-    grid = split(beats, max(1, int(subdivide)))
-    cs, bs, energy = unit_chroma(harmony, parts["bass"], grid, tuning)
-    n_units = cs.shape[1]
-    starts, ends = grid[:-1], grid[1:]
-    silent = energy < max(0.06 * np.percentile(energy, 90), 1e-4)
     per_beat = max(1, int(subdivide))
+    grid = split(beats, per_beat)
+    cs, bs, energy = unit_chroma(harmony, parts["bass"], grid, tuning)
+    silent: BoolArray = energy < cast(float, max(0.06 * np.percentile(energy, 90), 1e-4))
+    return _Heard(duration, guitar, tuning, beats, bpm, grid[:-1], grid[1:], cs, bs, silent, per_beat)
 
-    detected = score(cs, bs, VOCABULARY_VECTORS, VOCABULARY_BASS) - VOCABULARY_PENALTY[:, None]
-    capo_used = (chart.capo or 0) if (chart and capo is None) else (capo or 0)
-    tuned = (tuning_offset(chart.tuning) or 0) if chart else 0
+
+def _place(chart: Chart, capo: int | None, transpose_by: int) -> _Placed:
+    """Move the chart's shapes to what sounds: its capo (or the one given), its tuning line, and transpose_by."""
+    capo_used = (chart.capo or 0) if capo is None else capo
+    tuned = tuning_offset(chart.tuning) or 0
     shift = capo_used + tuned + transpose_by
-    # (position in chart.sequence, slot, the chord as it sounds); a chord no template reads is left out
-    slots = [(i, sl, transpose(sl.chord, shift)) for i, sl in enumerate(chart.sequence if chart else [])]
-    slots = [(i, sl, sounds) for i, sl, sounds in slots if template(sounds)[0] is not None]
-    if chart is not None and not slots:
+    # a chord no template reads is left out
+    moved = [(i, sl, transpose(sl.chord, shift)) for i, sl in enumerate(chart.sequence)]
+    slots = [(i, sl, sounds) for i, sl, sounds in moved if parse_chord(sounds) is not None]
+    if not slots:
         raise ValueError("none of the chart's chords could be read: " + " ".join(sl.chord for sl in chart.sequence[:8]))
+    return _Placed(slots, capo_used, tuned, shift)
 
-    segments: list[dict] = []
-    advice: list[str] = []
-    shift_check = None
-    if slots:
-        vectors, basses = zip(*(template(sounds) for _, _, sounds in slots), strict=True)
-        vectors, basses = np.array(vectors), np.array(basses)
-        section_starts = [k for k, (_, sl, _) in enumerate(slots) if k == 0 or sl.section != slots[k - 1][1].section]
-        line_starts = [k for k, (_, sl, _) in enumerate(slots) if k and sl.line is not None and sl.line != slots[k - 1][1].line]
 
-        def fit_path(vs: np.ndarray, bx: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-            s = score(cs, bs, vs, bx)
-            s[:, silent] = 0.0
-            # a beat weighs the same against the transition costs however many columns it is split into
-            path = viterbi(s / per_beat, section_starts, line_starts, min_units=per_beat)
-            heard_units = ~silent
-            mean_fit = float(s[path, np.arange(n_units)][heard_units].mean()) if heard_units.any() else 0.0
-            return s, path, mean_fit
+def _follow_chart(heard: _Heard, placed: _Placed, doubt_margin: float) -> tuple[list[_Stretch], ShiftCheck, list[str]]:
+    """The chart's chords on the timeline, each stretch checked against what the audio sounds like, and the check
+    of the other eleven keys."""
+    slots = placed.slots
+    vectors, basses = templates([sounds for _, _, sounds in slots])
+    section_starts = [k for k, (_, sl, _) in enumerate(slots) if k == 0 or sl.section != slots[k - 1][1].section]
+    line_starts = [k for k, (_, sl, _) in enumerate(slots) if k and sl.line is not None and sl.line != slots[k - 1][1].line]
 
-        s, path, used_fit = fit_path(vectors, basses)
-        # the same chart in the other eleven keys: a capo left out of the chart shows up as another key fitting better
-        by_shift = {0: used_fit}
-        for k in range(-5, 7):
-            if k:
-                by_shift[k] = fit_path(np.roll(vectors, k, axis=1), (basses + k) % 12)[2]
-        best_k = max(by_shift, key=by_shift.get)
-        shift_check = {"best": shift + best_k, "fit": round(by_shift[best_k], 3), "fit_as_placed": round(used_fit, 3)}
-        if best_k and by_shift[best_k] - used_fit >= 0.05:
-            # chroma has no octave: -5 is also +7, so the capo that would explain it is taken modulo 12
-            hint = (capo_used + best_k) % 12
-            advice.append(
-                f"the chart fits the audio better {best_k:+d} semitone{'s' if abs(best_k) != 1 else ''} from where it was placed"
-                + (f" (capo {hint}?)" if hint else " (no capo?)")
-            )
+    def fit_path(vs: Array, bx: IntArray) -> tuple[Array, IntArray, float]:
+        s = score(heard.chroma, heard.bass, vs, bx)
+        s[:, heard.silent] = 0.0
+        # a beat weighs the same against the transition costs however many columns it is split into
+        path = viterbi(s / heard.per_beat, section_starts, line_starts, min_units=heard.per_beat)
+        sounding = ~heard.silent
+        mean_fit = float(s[path, np.arange(len(path))][sounding].mean()) if sounding.any() else 0.0
+        return s, path, mean_fit
 
-        for t in range(n_units):
-            i = int(path[t])
-            key = "N" if silent[t] else i
-            if segments and segments[-1]["_key"] == key:
-                segments[-1]["end"] = float(ends[t])
-                segments[-1]["_units"].append(t)
-                continue
+    s, path, used_fit = fit_path(vectors, basses)
+    # the same chart in the other eleven keys: a capo left out of the chart shows up as another key fitting better
+    by_shift = {0: used_fit}
+    for k in range(-5, 7):
+        if k:
+            by_shift[k] = fit_path(np.roll(vectors, k, axis=1), (basses + k) % 12)[2]
+    best_k = max(by_shift, key=lambda k: by_shift[k])
+    shift_check: ShiftCheck = {"best": placed.shift + best_k, "fit": round(by_shift[best_k], 3), "fit_as_placed": round(used_fit, 3)}
+    advice = []
+    if best_k and by_shift[best_k] - used_fit >= 0.05:
+        # chroma has no octave: -5 is also +7, so the capo that would explain it is taken modulo 12
+        hint = (placed.capo + best_k) % 12
+        advice.append(
+            f"the chart fits the audio better {best_k:+d} semitone{'s' if abs(best_k) != 1 else ''} from where it was placed"
+            + (f" (capo {hint}?)" if hint else " (no capo?)")
+        )
+
+    stretches: list[_Stretch] = []
+    for t in range(len(path)):
+        i = None if heard.silent[t] else int(path[t])
+        if stretches and stretches[-1].slot == i:
+            stretches[-1].end = float(heard.ends[t])
+            stretches[-1].units.append(t)
+        elif i is None:
+            stretches.append(_Stretch(float(heard.starts[t]), float(heard.ends[t]), "N", [t]))
+        else:
             position, sl, sounds = slots[i]
-            segments.append(
-                {
-                    "_key": key,
-                    "start": float(starts[t]),
-                    "end": float(ends[t]),
-                    "chord": "N" if silent[t] else sounds,
-                    "chart_chord": None if silent[t] else sl.chord,
-                    "section": None if silent[t] else sl.section,
-                    "position": None if silent[t] else position,
-                    "line": None if silent[t] else sl.line,
-                    "_units": [t],
-                }
+            stretches.append(
+                _Stretch(float(heard.starts[t]), float(heard.ends[t]), sounds, [t], i, sl.chord, sl.section, position, sl.line)
             )
-        for g in segments:
-            ts = g["_units"]
-            if g["chord"] == "N":
-                g["confidence"], g["heard"] = None, None
-                continue
-            fit = float(np.mean(s[g["_key"], ts]))
-            # what the audio sounds like most: the chart's chord itself, the vocabulary, and the chart chord's root
-            # with the other qualities (so C played where the chart says Cm is heard as C)
-            root = NOTE_NAMES[parse_chord(g["chord"]).root]
-            names, vs, bx, pen = candidates([g["chord"], *VOCABULARY, *(root + q for q in VARIANTS)])
-            pen[0] = 0.0
-            here = score(cs[:, ts], None if bs is None else bs[:, ts], vs, bx) - pen[:, None]
-            mean = here.mean(axis=1)
-            j = int(np.argmax(mean))
-            g["heard"] = names[j]
-            g["confidence"] = round(max(0.0, min(1.0, fit / (float(mean[j]) + 1e-9))), 2)
-            g["_doubt"] = None
-            gain = float(mean[j]) - fit
-            # a variant of the chart's chord (Esus2 or E/G# for E) is how it was played, not a doubt
-            if gain >= doubt_margin and not variant_of(names[j], g["chord"]):
-                g["_doubt"] = {"heard": names[j], "margin": round(gain, 3), "start": g["start"], "end": g["end"]}
-                continue
-            # a chord the chart leaves out is held by the chord before it, and the stretch's mean hides it: look for
-            # a bar or more inside the stretch that another chord takes clearly
-            other = [k for k, n in enumerate(names) if k and not variant_of(n, g["chord"])]
-            run = _strongest_run(here[other] - here[0], RUN_MARGIN * doubt_margin, RUN_BEATS * per_beat)
-            if run:
-                k, a, b, run_gain = run
-                g["_doubt"] = {
-                    "heard": names[other[k]],
-                    "margin": round(run_gain, 3),
-                    "start": float(starts[ts[a]]),
-                    "end": float(ends[ts[b - 1]]),
-                }
-    else:
-        # the detected chords, smoothed by a Viterbi pass that prefers to stay
-        prob = np.exp(detected * 14)
-        prob /= prob.sum(axis=0, keepdims=True)
-        states = librosa.sequence.viterbi(prob, librosa.sequence.transition_loop(len(VOCABULARY), 0.8))
-        for t in range(n_units):
-            name = "N" if silent[t] else VOCABULARY[int(states[t])]
-            if segments and segments[-1]["chord"] == name:
-                segments[-1]["end"] = float(ends[t])
-                segments[-1]["_units"].append(t)
-                continue
-            segments.append(
-                {
-                    "start": float(starts[t]),
-                    "end": float(ends[t]),
-                    "chord": name,
-                    "chart_chord": None,
-                    "section": None,
-                    "position": None,
-                    "line": None,
-                    "_units": [t],
-                }
-            )
-        for g in segments:
-            if g["chord"] == "N":
-                g["confidence"], g["heard"] = None, None
-                continue
-            # clarity: the margin over the best chord that is not a variant of it (E7 or E/G# for E); 0.1 or more is 1
-            mean = detected[:, g["_units"]].mean(axis=1)
-            order = np.argsort(mean)[::-1]
-            top = VOCABULARY[int(order[0])]
-            runner = next((float(mean[k]) for k in order[1:] if not variant_of(VOCABULARY[int(k)], top)), float(mean[order[1]]))
-            g["confidence"] = round(float(min(1.0, max(0.0, (float(mean[order[0]]) - runner) / 0.1))), 2)
-            g["heard"] = g["chord"]
+    for g in stretches:
+        if g.slot is not None:
+            _check(g, s[g.slot, g.units], heard, doubt_margin)
+    return stretches, shift_check, advice
 
-    # a silence of one beat or less joins the chord before it
-    chords: list[dict] = []
-    for g in segments:
-        g.pop("_key", None)
-        units = len(g.pop("_units"))
-        g["beats"] = round(units / per_beat, 2)
-        g["start"], g["end"] = round(g["start"], 2), round(g["end"], 2)
-        if chords and g["chord"] == "N" and units <= per_beat:
-            chords[-1]["end"] = g["end"]
-            chords[-1]["beats"] = round(chords[-1]["beats"] + g["beats"], 2)
+
+def _check(g: _Stretch, fits: Array, heard: _Heard, doubt_margin: float) -> None:
+    """Set what a chart stretch sounds like, its confidence, and the doubt on it, if any. fits: the chart chord's
+    fit at each of its columns."""
+    ts = g.units
+    fit = float(np.mean(fits))
+    # what the audio sounds like most: the chart's chord itself, the vocabulary, and the chart chord's root
+    # with the other qualities (so C played where the chart says Cm is heard as C)
+    root = NOTE_NAMES[read_chord(g.chord).root]
+    names, vs, bx, pen = candidates([g.chord, *VOCABULARY, *(root + q for q in VARIANTS)])
+    pen[0] = 0.0
+    here = score(heard.chroma[:, ts], None if heard.bass is None else heard.bass[:, ts], vs, bx) - pen[:, None]
+    mean = here.mean(axis=1)
+    j = int(np.argmax(mean))
+    g.heard = names[j]
+    g.confidence = round(max(0.0, min(1.0, fit / (float(mean[j]) + 1e-9))), 2)
+    gain = float(mean[j]) - fit
+    # a variant of the chart's chord (Esus2 or E/G# for E) is how it was played, not a doubt
+    if gain >= doubt_margin and not variant_of(names[j], g.chord):
+        g.found = _Found(names[j], round(gain, 3), g.start, g.end)
+        return
+    # a chord the chart leaves out is held by the chord before it, and the stretch's mean hides it: look for
+    # a bar or more inside the stretch that another chord takes clearly
+    other = [k for k, n in enumerate(names) if k and not variant_of(n, g.chord)]
+    run = _strongest_run(here[other] - here[0], RUN_MARGIN * doubt_margin, RUN_BEATS * heard.per_beat)
+    if run:
+        k, a, b, run_gain = run
+        g.found = _Found(names[other[k]], round(run_gain, 3), float(heard.starts[ts[a]]), float(heard.ends[ts[b - 1]]))
+
+
+def _detect(heard: _Heard) -> list[_Stretch]:
+    """Without a chart: the vocabulary's chords, smoothed by a Viterbi pass that prefers to stay, each with how
+    clear it was."""
+    import librosa
+
+    detected = score(heard.chroma, heard.bass, VOCABULARY_VECTORS, VOCABULARY_BASS) - VOCABULARY_PENALTY[:, None]
+    prob = np.exp(detected * 14)
+    prob /= prob.sum(axis=0, keepdims=True)
+    states = librosa.sequence.viterbi(prob, librosa.sequence.transition_loop(len(VOCABULARY), 0.8))
+    stretches: list[_Stretch] = []
+    for t in range(prob.shape[1]):
+        name = "N" if heard.silent[t] else VOCABULARY[int(states[t])]
+        if stretches and stretches[-1].chord == name:
+            stretches[-1].end = float(heard.ends[t])
+            stretches[-1].units.append(t)
+        else:
+            stretches.append(_Stretch(float(heard.starts[t]), float(heard.ends[t]), name, [t]))
+    for g in stretches:
+        if g.chord == "N":
             continue
-        chords.append(g)
+        # clarity: the margin over the best chord that is not a variant of it (E7 or E/G# for E); 0.1 or more is 1
+        mean = detected[:, g.units].mean(axis=1)
+        order = np.argsort(mean)[::-1]
+        top = VOCABULARY[int(order[0])]
+        runner = next((float(mean[k]) for k in order[1:] if not variant_of(VOCABULARY[int(k)], top)), float(mean[order[1]]))
+        g.confidence = round(float(min(1.0, max(0.0, (float(mean[order[0]]) - runner) / 0.1))), 2)
+        g.heard = g.chord
+    return stretches
 
-    key = estimate_key(librosa.feature.chroma_cqt(y=guitar, sr=SR, hop_length=4096, tuning=_in_bins(tuning), bins_per_octave=BINS))
-    # sharps or flats as the key heard is written (a chart's own key line may name the shapes or the sound)
-    flats = uses_flats(key["name"])
+
+def _join_short_silences(stretches: list[_Stretch], per_beat: int) -> list[_Stretch]:
+    """Round the times and count the beats; a silence of one beat or less joins the chord before it."""
+    out: list[_Stretch] = []
+    for g in stretches:
+        units = len(g.units)
+        g.beats = round(units / per_beat, 2)
+        g.start, g.end = round(g.start, 2), round(g.end, 2)
+        if out and g.chord == "N" and units <= per_beat:
+            out[-1].end = g.end
+            out[-1].beats = round(out[-1].beats + g.beats, 2)
+            continue
+        out.append(g)
+    return out
+
+
+def _key_heard(heard: _Heard) -> Key:
+    """The key of the guitar, its name spelled as that key is written."""
+    import librosa
+
+    chroma = librosa.feature.chroma_cqt(y=heard.guitar, sr=SR, hop_length=4096, tuning=_in_bins(heard.tuning), bins_per_octave=BINS)
+    key = estimate_key(chroma)
     if key["name"]:
-        key["name"] = spell(key["name"], flats)
+        key["name"] = spell(key["name"], uses_flats(key["name"]))
+    return key
 
-    doubts = []
-    for i, g in enumerate(chords):
-        if g["chord"] == "N":
+
+def _spell_and_doubt(stretches: list[_Stretch], flats: bool, placed: _Placed | None, unclear_below: float) -> list[Doubt]:
+    """Spell every chord as the key heard is written (sharps or flats), and list the doubts: with a chart, the
+    stretches where another chord was found; without one, the unclear chords."""
+    doubts: list[Doubt] = []
+    for i, g in enumerate(stretches):
+        if g.chord == "N" or g.heard is None or g.confidence is None:
             continue
         # a chart chord that is not moved keeps the chart's spelling; a moved one, and what the audio sounds like,
-        # are spelled as the key heard is written
-        if not (slots and shift == 0):
-            g["chord"] = spell(g["chord"], flats)
-        g["heard"] = spell(g["heard"], flats)
-        found = g.pop("_doubt", None)
-        if slots:
-            if not found:
+        # are spelled as the key heard is written (a chart's own key line may name the shapes or the sound)
+        if placed is None or placed.shift:
+            g.chord = spell(g.chord, flats)
+        g.heard = spell(g.heard, flats)
+        margin: float | None
+        if placed is not None:
+            if g.found is None:
                 continue
-            heard = spell(found["heard"], flats)
-            says = f"{g['chord']} (the {g['chart_chord']} shape)" if shift else g["chord"]
+            heard = spell(g.found.heard, flats)
+            says = f"{g.chord} (the {g.chart_chord} shape)" if placed.shift else g.chord
             reason = f"the chart says {says}, the audio sounds like {heard}"
-            item = {"start": round(found["start"], 2), "end": round(found["end"], 2), "heard": heard, "margin": found["margin"]}
-        elif g["confidence"] < unclear_below:
+            start, end, margin = round(g.found.start, 2), round(g.found.end, 2), g.found.margin
+        elif g.confidence < unclear_below:
             reason = "the chord is unclear in the audio"
-            item = {"start": g["start"], "end": g["end"], "heard": g["heard"], "margin": None}
+            start, end, heard, margin = g.start, g.end, g.heard, None
         else:
             continue
-        doubts.append(
-            {
-                "index": i,
-                "start": item["start"],
-                "end": item["end"],
-                "expected": g["chord"],
-                "heard": item["heard"],
-                "margin": item["margin"],
-                "reason": reason,
-            }
-        )
-    # doubts less than a second apart make one stretch to listen to
-    stretches: list[dict] = []
+        doubts.append({"index": i, "start": start, "end": end, "expected": g.chord, "heard": heard, "margin": margin, "reason": reason})
+    return doubts
+
+
+def _group(doubts: list[Doubt]) -> list[DoubtStretch]:
+    """Doubts less than a second apart make one stretch to listen to."""
+    stretches: list[DoubtStretch] = []
     for d in doubts:
         if stretches and d["start"] - stretches[-1]["end"] < 1.0:
             stretches[-1]["end"] = d["end"]
             stretches[-1]["items"].append(d)
         else:
             stretches.append({"start": d["start"], "end": d["end"], "items": [d]})
+    return stretches
 
+
+def _segment(g: _Stretch) -> ChordSegment:
     return {
-        "duration": round(duration, 2),
-        "tuning_cents": round(tuning * 100),
-        "key": key,
-        "bpm": bpm,
-        "beats": [round(float(b), 3) for b in beats],
-        "chords": chords,
-        "doubts": stretches,
-        "with_chart": bool(slots),
-        "capo": capo_used if chart else None,
-        "tuning_offset": tuned if chart else None,
-        "shift": shift,
-        "shift_check": shift_check,
-        "advice": advice,
-        "coverage": round(sum(g["end"] - g["start"] for g in chords if g["chord"] != "N") / max(duration, 1e-9), 3),
+        "start": g.start,
+        "end": g.end,
+        "chord": g.chord,
+        "chart_chord": g.chart_chord,
+        "section": g.section,
+        "position": g.position,
+        "line": g.line,
+        "heard": g.heard,
+        "confidence": g.confidence,
+        "beats": g.beats,
     }
 
 
-def _strongest_run(gains: np.ndarray, need: float, min_units: int) -> tuple[int, int, int, float] | None:
+def _strongest_run(gains: Array, need: float, min_units: int) -> tuple[int, int, int, float] | None:
     """The run of at least `min_units` columns, and the row, where gains (rows, columns) average `need` or more with
     the most to spare: (row, first column, end column, mean gain), or None."""
     n = gains.shape[1]

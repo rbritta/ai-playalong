@@ -25,11 +25,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      # ruff is CI tooling, not a dependency: the version pinned in the dev extra, so a new release cannot fail a push
-      # that changed nothing, and Dependabot's bump of the extra moves this job too
-      - run: python -m pip install "$(python -c 'import tomllib; print(next(d for d in tomllib.load(open("pyproject.toml", "rb"))["project"]["optional-dependencies"]["dev"] if d.startswith("ruff")))')"
+      # ruff and mypy are CI tooling, not dependencies: the versions pinned in the dev extra, so a new release cannot
+      # fail a push that changed nothing, and Dependabot's bump of the extra moves this job too. mypy reads the types
+      # of numpy and librosa, so the package is installed with them
+      - run: python -m pip install ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
+      - name: Types (mypy, strict, over src)
+        run: mypy
 
   test:
     name: test (${{ matrix.os }}, Python ${{ matrix.python }})
