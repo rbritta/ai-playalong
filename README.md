@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rbritta/ai-playalong/blob/main/LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 
-**Alpha:** tested on synthesized songs and one real recording so far; the API may change.
+**Alpha:** measured on GuitarSet ([the numbers](#how-well-it-does), which two simple baselines beat), on synthesized songs and on one band recording; the API may change.
 
 A Python library and CLI for guitar play-along apps. It splits a recorded song into stems with Demucs, so a player can mute the guitar and play that part. It puts the chords of a chord chart on the song's timeline, and it flags the stretches where the chart and the audio disagree, for a person to settle by ear. The result is a timed chord map (text or JSON) for a player to scroll; there is no player here.
 
@@ -101,6 +101,22 @@ for stretch in result["doubts"]:
 6. **The other keys.** The same pass runs with the chart moved by -5 to +6 semitones; when one fits 0.05 better on average, `advice` says so.
 7. **Without a chart**, the 108 chords are smoothed by a Viterbi pass that prefers to stay, and a chord whose clarity is under 0.25 is a doubt.
 
+## How well it does
+
+Measured on [GuitarSet](https://zenodo.org/records/3371780) (Xi et al., ISMIR 2018, CC BY 4.0): 180 comping excerpts by six guitarists, each with its lead sheet's chords on the timeline. The lead sheet is the chart and the reference. Players 00 to 02 are a calibration set and players 03 to 05 the test set, 90 excerpts and 46 minutes each. These are the test set's numbers for version 0.1.0, whose weights were set before it ever saw this data:
+
+| On the test set | ai-playalong 0.1.0 | Baseline |
+|---|---|---|
+| Chords detected with no chart (`majmin`) | 0.62 | 0.72, madmom's CNN chord recogniser |
+| The lead sheet as the chart, every chord written (`majmin`) | 0.76 | 0.88, plain DTW |
+| The lead sheet written once, the phrase played twice (`majmin`) | 0.74 | none: DTW cannot go back |
+| A chord change, median distance from the lead sheet's | 212 ms | 170 ms, plain DTW |
+| Doubts raised on a chart that is right | 2.1 a minute | |
+| A wrong third (A for Am): found, and doubts that are on it | 30%, 26% | 96%, 25%: madmom against the DTW-aligned chart |
+| A chord swapped for its relative (C for Am): the same | 41%, 33% | 92%, 24% |
+
+`majmin` is [mir_eval](https://github.com/mir-evaluation/mir_eval)'s share of the time with the right root and the right major or minor. Both baselines beat 0.1.0 where they can run at all: plain DTW places a fully written chart better, and a trained chord recogniser set against that alignment finds two to three times as many wrong chords, by raising more than twice as many doubts. GuitarSet is one acoustic guitar with no band, so none of this measures the stems or the beats taken from drums. [`benchmarks/`](benchmarks/) has the protocol, the calibration set's numbers, the confidence intervals and the scripts to run it again.
+
 ## Related work
 
 Aligning a chord sequence from the web to audio, with jumps for the repeats it leaves out, is McVicar et al.'s *jump alignment* (Using online chord databases to enhance chord recognition, JNMR 2011); Mauch, Fujihara and Goto aligned incomplete internet-style chord annotations to audio for lyrics alignment (SMC 2010, IEEE TASLP 2012). ChordSync (Poltronieri et al., ISMIR 2024) aligns chord annotations with a trained conformer. Chord recognition from audio alone: Chordino / NNLS Chroma (Mauch and Dixon 2010), madmom (Böck et al. 2016) and BTC (Park et al., ISMIR 2019); for beats, beat_this (Foscarin et al., ISMIR 2024). ai-playalong does no learning: it takes a chart as people write it, keeps the guitar's shapes and capo, and hands the disagreements to a person instead of deciding them.
@@ -108,8 +124,9 @@ Aligning a chord sequence from the web to audio, with jumps for the repeats it l
 ## Limits
 
 - **Guitar first.** The tuning and the key are measured on the guitar stem (on all the harmony when separation left it near silent), and a folder of stems needs one.
-- **One real song so far.** Besides the synthesized songs in the tests, it was checked on one 4-minute pop-rock recording: 75 chord stretches and 8 doubts. A person had settled 4 doubts on that song by ear with an earlier version; this one flags 2 of those spots. The weights and margins are not calibrated beyond that.
-- **Major against minor is close.** On a clean synthesized song, Em where the chart says E fits 0.13 better, near the 0.1 margin; on a recording, a third buried in distortion can go either way.
+- **Weights set by hand, on little.** The weights and margins of 0.1.0 were set on the synthesized songs in the tests and one 4-minute pop-rock recording (75 chord stretches and 8 doubts; a person had settled 4 doubts on that song by ear with an earlier version, and this one flags 2 of those spots). [How well it does](#how-well-it-does) is what that gives on recordings it had not seen.
+- **Most wrong chords get no doubt.** On GuitarSet, three in ten wrong thirds and four in ten relatives are found. On a clean synthesized song, Em where the chart says E fits 0.13 better, near the 0.1 margin; on a recording the third is weaker than that.
+- **One band recording so far.** GuitarSet is a guitar alone. With drums, bass and separation in the way, the only check is the one song above.
 - **A wrong chord at a section's or a line's edge** can be taken for a jump to another section or line that starts with the chord heard. There is no doubt then, and the section name or `line` gives it away.
 - **A wrong chord in the middle of a line** is a doubt where it is, but the doubt may cover only the start of its bar when the next chord fits the audio about as well: the rest of the bar goes to that chord.
 - **A chord the chart lacks** gets the chart's closest chord and a doubt, as in the demo, rather than the chord the chart should have had there. When it lasts less than four beats inside a longer stretch, it may go unflagged.

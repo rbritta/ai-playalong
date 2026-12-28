@@ -26,6 +26,8 @@ python scripts/check_public.py          # the publication guard
 
 The tests synthesize their songs (`ai_playalong.synth`) and replace Demucs with a fake subprocess. They write only to temp folders. Please do not add copyrighted recordings or charts to the repository: describe the song in the issue instead.
 
+A change to how the aligner hears or decides should also be measured on real recordings: [`benchmarks/`](benchmarks/) runs it on GuitarSet, with a calibration split to tune on and a test split that is only measured.
+
 ## Style
 
 English everywhere: code, comments, docs, commit messages. Say why in comments, not what. One change per pull request, with its tests.

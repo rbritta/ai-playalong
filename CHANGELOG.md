@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A benchmark on GuitarSet** ([`benchmarks/`](benchmarks/)): chords with and without a chart and the doubts on charts with one chord made wrong, scored with mir_eval beside plain DTW and madmom, on a calibration split and a test split by player. The README publishes what 0.1.0 scores on the test split.
+
 ## 0.1.0 (2026-12-20)
 
 The first release: what a guitar practice app needed to play a song with the guitar muted and the chords scrolling.
